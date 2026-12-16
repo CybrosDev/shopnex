@@ -20,6 +20,7 @@ import {
 import { analyticsScript } from '@/lib/analytics'
 import { getAnalyticsConfig } from '@/lib/session.functions'
 import { CreateShopForm } from '@/screens/signup/create-shop-form'
+import brandCss from '@/brand/brand.css?url' // GetStore hook
 
 export const Route = createFileRoute('/admin')({
   beforeLoad: async ({ location, context }) => {
@@ -76,6 +77,7 @@ export const Route = createFileRoute('/admin')({
   // Login, signup, setup and the whole admin stay out of search results. noindex (not a robots.txt block) so crawlers can still read it.
   head: ({ loaderData }) => ({
     meta: [{ name: 'robots', content: 'noindex, nofollow' }],
+    links: [{ rel: 'stylesheet', href: brandCss }], // GetStore hook: a link, so hosted checkout does not load it
     scripts: loaderData ? [{ children: analyticsScript(loaderData) }] : [],
   }),
   component: AdminLayout,

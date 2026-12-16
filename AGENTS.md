@@ -26,13 +26,16 @@ An upstream file is any file that exists on `shopnex-ai/shopnex` `main`. Our fil
 A hook is the one line in an upstream file that loads our code. Mark it with a `GetStore hook` comment. These are the
 only ones allowed:
 
-| File                                       | What it does                                                                          |
-| ------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `apps/admin-ui/src/routes/admin/route.tsx` | Imports our stylesheet, so it loads on admin pages only                               |
-| `apps/admin-ui/vite.config.ts`             | Adds our plugin, which swaps the logo and product name (an import and a plugin entry) |
+| File                                       | What it does                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `apps/admin-ui/src/routes/admin/route.tsx` | Links our stylesheet, so it loads on admin pages only (a `?url` import and a `links` entry) |
+| `apps/admin-ui/vite.config.ts`             | Adds our plugin, which swaps the logo and product name (an import and a plugin entry)       |
 
 If something cannot be done without another change to an upstream file, stop and ask. If the answer is yes, add the hook
 to this table in the same commit.
+
+The stylesheet is a link and not a plain CSS import: Vite merges plain imports into the one file that hosted checkout
+loads too.
 
 ### CSS that wins
 

@@ -1,0 +1,163 @@
+/* GetStore's look for the admin, laid over upstream's. Loaded by src/routes/admin/route.tsx, so on admin pages only.
+   Values come from the design system's tokens.json (linked in AGENTS.md).
+
+   - Rules here stay outside any @layer: Tailwind's utilities are layered, so these win without !important.
+     The exception is at the end of the file.
+   - Components are found by the attributes they render (data-slot…). A Tailwind class is used only where there is no
+     attribute: buttons do not render their variant or size, and `group/button` is the one mark every button has
+     (a button that opens a dialog has that trigger's data-slot).
+   - Sizes are in rem: the admin scales its root font size on large screens. */
+
+@font-face {
+  font-family: Urbanist;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/getstore/urbanist-bold-latin.woff2') format('woff2');
+}
+
+/* ---- Tokens ---- */
+
+html:root {
+  --font-display: 'Urbanist', 'Geist', 'Geist Fallback', sans-serif;
+
+  --cybros-mint: #4ef4bd;
+  --cybros-sky: #60afff;
+  --cybros-ink: #0b2036;
+
+  --background: #f4f8fb;
+  --foreground: #0b2036;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  --popover: #ffffff;
+  --popover-foreground: var(--foreground);
+  --primary: #2a62a6;
+  --primary-foreground: #ffffff;
+  --secondary: #e3edf4;
+  --secondary-foreground: var(--foreground);
+  --muted: #ebf2f7;
+  --muted-foreground: #4b6176;
+  --accent: #e3edf4;
+  --accent-foreground: var(--foreground);
+  --destructive: #b3261e;
+  --destructive-soft: #fdeceb;
+  --success: #0b6b50;
+  --success-soft: #d9f8ec;
+  --warning: #8a4b00;
+  --warning-soft: #fff0d6;
+  --info: #1f5592;
+  --info-soft: #e0eefc;
+  --border: #d2dee7;
+  --input: #74899c;
+  --ring: #2a62a6;
+  --brand: var(--cybros-mint);
+  --brand-foreground: var(--cybros-ink);
+  --chart-1: #2a62a6;
+  --chart-2: #12967a;
+  --chart-3: #c77700;
+  --chart-4: #b3477d;
+  --chart-5: #74899c;
+
+  --sidebar: #0b2036;
+  --sidebar-foreground: #dbe8f1;
+  --sidebar-muted: #9bb2c6;
+  --sidebar-primary: var(--cybros-mint);
+  --sidebar-primary-foreground: var(--cybros-ink);
+  --sidebar-accent: #1a3653;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #244360;
+  --sidebar-ring: var(--cybros-mint);
+
+  /* Upstream draws outlines as a ring in the shadow, not as a border, so the ring is part of these.
+     Field has no token: it is the `input` outline and nothing else. Buttons use their border (see Buttons). */
+  --elevation-card: 0 0 0 1px var(--border), 0 1px 2px 0 rgb(11 32 54 / 0.06);
+  --elevation-field: 0 0 0 1px var(--input);
+  --elevation-button: 0 0 0 0 transparent;
+  --elevation-button-primary: 0 0 0 0 transparent;
+  --elevation-flyout: 0 0 0 1px var(--border), 0 2px 6px 0 rgb(11 32 54 / 0.08), 0 16px 32px -8px rgb(11 32 54 / 0.22);
+}
+
+html.dark {
+  --background: #0a1827;
+  --foreground: #e8f1f7;
+  --card: #10243a;
+  --popover: #162d46;
+  --primary: #60afff;
+  --primary-foreground: #0b2036;
+  --secondary: #1d3854;
+  --muted: #162d46;
+  --muted-foreground: #a3b8ca;
+  --accent: #1d3854;
+  --destructive: #ff9d94;
+  --destructive-soft: #43222a;
+  --success: #4ef4bd;
+  --success-soft: #11403f;
+  --warning: #ffc46b;
+  --warning-soft: #41331f;
+  --info: #93c8ff;
+  --info-soft: #1a3b5e;
+  --border: #274059;
+  --input: #6b88a2;
+  --ring: #60afff;
+  --chart-1: #3f92ec;
+  --chart-2: #1fa583;
+  --chart-3: #c98425;
+  --chart-4: #d0629b;
+  --chart-5: #8fa6ba;
+
+  --sidebar: #06111d;
+  --sidebar-accent: #162d46;
+  --sidebar-border: #1d3854;
+
+  --elevation-card: 0 0 0 1px var(--border);
+  --elevation-flyout: 0 0 0 1px var(--border), 0 16px 32px -8px rgb(0 0 0 / 0.6);
+}
+
+/* Screens that use Tailwind's fixed colors for a state get our status colors: redefining the palette's own variables
+   reaches every one of them, whatever the opacity or the dark: variant */
+html:root {
+  --color-green-400: var(--success);
+  --color-green-500: var(--success);
+  --color-green-600: var(--success);
+  --color-green-700: var(--success);
+  --color-emerald-200: var(--success);
+  --color-emerald-400: var(--success);
+  --color-emerald-600: var(--success);
+  --color-emerald-700: var(--success);
+  --color-emerald-800: var(--success);
+  --color-emerald-100: var(--success-soft);
+  --color-emerald-950: var(--success-soft);
+  --color-amber-200: var(--warning);
+  --color-amber-300: var(--warning);
+  --color-amber-400: var(--warning);
+  --color-amber-500: var(--warning);
+  --color-amber-600: var(--warning);
+  --color-amber-700: var(--warning);
+  --color-amber-800: var(--warning);
+  --color-amber-900: var(--warning);
+  --color-amber-50: var(--warning-soft);
+  --color-amber-100: var(--warning-soft);
+  --color-amber-950: var(--warning-soft);
+  --color-red-400: var(--destructive);
+  --color-red-700: var(--destructive);
+  --color-sky-500: var(--info);
+  --color-blue-200: var(--info);
+  --color-blue-800: var(--info);
+  --color-blue-100: var(--info-soft);
+  --color-blue-950: var(--info-soft);
+}
+
+/* Upstream's `brand` is the color of the charts. Mint only says where you are, so charts use the chart color. */
+[data-slot='sidebar-inset'] {
+  --brand: var(--chart-1);
+}
+
+/* ---- Type ---- */
+
+:is([data-slot='card-title'], [data-slot='dialog-title'], [data-slot='sheet-title']) {
+  font: 700 1.125rem/1.5rem var(--font-display);
+  letter-spacing: normal;
+}
+[data-slot='card'][data-size='sm'] [data-slot='card-title'] {
+  font-size: 1rem;
+}
