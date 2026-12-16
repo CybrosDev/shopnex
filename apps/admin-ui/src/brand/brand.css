@@ -161,3 +161,467 @@ html:root {
 [data-slot='card'][data-size='sm'] [data-slot='card-title'] {
   font-size: 1rem;
 }
+
+/* ---- Logo (logo.tsx) ---- */
+
+[data-slot='brand-tile'] {
+  background: var(--cybros-ink);
+  border-color: var(--sidebar-border);
+}
+[data-slot='brand-loader'] path {
+  stroke-dasharray: 1;
+  animation: brand-draw 2.2s ease-in-out infinite;
+  animation-delay: var(--brand-phase, 0ms);
+}
+[data-slot='brand-loader'] path + path {
+  animation-delay: calc(var(--brand-phase, 0ms) + 200ms);
+}
+@keyframes brand-draw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  45%,
+  55% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -1;
+  }
+}
+
+/* ---- Focus: a solid 2px ring instead of upstream's soft glow ---- */
+
+:is(
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  summary,
+  [role='switch'],
+  [role='radio'],
+  [role='tab'],
+  [role='button']
+):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  --tw-ring-shadow: 0 0 #0000;
+}
+:is([data-slot='input'], [data-slot='textarea'], [data-slot='select-trigger'], select):focus-visible {
+  outline-offset: 0;
+}
+/* Its dialog is the focus; the caret shows where you type */
+[data-slot='command-input']:focus-visible {
+  outline: none;
+}
+[data-sidebar='sidebar'] :focus-visible {
+  outline: 2px solid var(--sidebar-ring);
+  outline-offset: -2px;
+}
+
+/* ---- Sidebar: ink in both themes ---- */
+
+/* What upstream draws in here with the page's colors (muted text, outlines, the search box) uses the sidebar's */
+[data-sidebar='sidebar'] {
+  --foreground: var(--sidebar-foreground);
+  --card: var(--sidebar);
+  --muted: var(--sidebar-accent);
+  --muted-foreground: var(--sidebar-muted);
+  --accent: var(--sidebar-accent);
+  --accent-foreground: var(--sidebar-accent-foreground);
+  --border: var(--sidebar-border);
+  --elevation-field: 0 0 0 1px var(--sidebar-border);
+}
+:is([data-slot='sidebar-container'], [data-slot='sidebar-footer'], [data-sidebar='sidebar'][data-mobile]) {
+  border-color: var(--sidebar-border);
+}
+
+[data-slot='sidebar-group-label'] {
+  padding-inline: 0.625rem;
+  color: var(--sidebar-muted);
+  font-weight: 400;
+}
+
+[data-sidebar='menu-button'][data-size='default'],
+[data-slot='sidebar-menu-sub-button'] {
+  position: relative;
+  height: 2.25rem;
+  padding-inline: 0.625rem;
+  gap: 0.75rem;
+}
+[data-sidebar='menu-button'][data-size='default'] > svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--sidebar-muted);
+}
+/* The user's initials, a 16px avatar where the other rows have an 18px icon */
+[data-sidebar='menu-button'] > [data-slot='avatar'] {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+[data-slot='sidebar-menu-sub'] {
+  gap: 0;
+  margin-right: 0;
+  padding-right: 0;
+}
+[data-sidebar='sidebar'] kbd {
+  border-color: transparent;
+  background: var(--sidebar-accent);
+}
+
+/* The current item: the mint bar under its icon, from the barred O in the Cybros wordmark */
+:is([data-slot='sidebar-menu-button'], [data-slot='sidebar-menu-sub-button'])[data-active] {
+  height: 2.625rem;
+  background: var(--sidebar-accent);
+  box-shadow: none;
+  color: var(--sidebar-accent-foreground);
+  font-weight: 500;
+}
+:is([data-slot='sidebar-menu-button'], [data-slot='sidebar-menu-sub-button'])[data-active]::after {
+  content: '';
+  position: absolute;
+  bottom: 0.4375rem;
+  left: 0.625rem;
+  width: 1.125rem;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--sidebar-primary);
+}
+:is([data-slot='sidebar-menu-button'], [data-slot='sidebar-menu-sub-button'])[data-active] > * {
+  translate: 0 -0.1875rem;
+}
+[data-slot='sidebar-menu-button'][data-active] > svg {
+  color: var(--sidebar-accent-foreground);
+}
+
+/* The sheet on phones: rows big enough for a thumb */
+[data-sidebar='sidebar'][data-mobile]
+  :is([data-sidebar='menu-button'][data-size='default'], [data-slot='sidebar-menu-sub-button']) {
+  height: 2.75rem;
+}
+
+/* ---- Buttons ---- */
+
+.group\/button.h-8 {
+  height: 2.25rem;
+  padding-inline: 0.875rem;
+}
+.group\/button.size-8 {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+.group\/button.bg-primary {
+  background-image: none;
+}
+.group\/button.bg-primary:hover {
+  background-color: color-mix(in srgb, var(--primary), var(--foreground) 14%);
+}
+/* A border, not a ring: buttons often sit on half pixels, where a ring blurs to 2px and a border does not */
+.group\/button.shadow-button {
+  border-color: var(--input);
+}
+.group\/button.shadow-button:is(:hover, [aria-expanded='true']) {
+  background-color: var(--accent);
+}
+.group\/button.text-destructive {
+  background-color: var(--destructive-soft);
+}
+.group\/button.text-destructive:hover {
+  background-color: color-mix(in srgb, var(--destructive-soft), var(--card) 45%);
+}
+
+/* ---- Badges ---- */
+
+[data-slot='badge'] {
+  height: 1.375rem;
+  border-radius: var(--radius-sm);
+}
+/* Upstream's strongest badge is for what is done or on: Paid, Active */
+[data-slot='badge'][data-variant='default'] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+[data-slot='badge'][data-variant='destructive'] {
+  background: var(--destructive-soft);
+}
+
+/* ---- Fields ---- */
+
+[data-slot='input'].h-8,
+[data-slot='select-trigger'][data-size='default'] {
+  height: 2.25rem;
+}
+:is([data-slot='input'], [data-slot='textarea'], [data-slot='select-trigger'])[aria-invalid='true'] {
+  border-color: transparent;
+  --elevation-field: 0 0 0 1px var(--destructive);
+  --tw-ring-shadow: 0 0 #0000;
+}
+:is([data-slot='input'], [data-slot='textarea']):disabled {
+  background: var(--muted);
+}
+[data-slot='field-label'] {
+  font-size: 0.875rem;
+}
+:is([data-slot='field-description'], [data-slot='field-error']) {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+[data-slot='field-error'] {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+/* Lucide's triangle-alert, so an error is not told by color alone */
+[data-slot='field-error']::before {
+  content: '';
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+input[type='radio'] {
+  accent-color: var(--primary);
+}
+/* The browser's own box is a neutral grey that looks brown on navy */
+input[type='checkbox'] {
+  appearance: none;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid var(--input);
+  border-radius: 0.25rem;
+  background: var(--card);
+}
+input[type='checkbox']:is(:checked, :indeterminate) {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+input[type='checkbox']:is(:checked, :indeterminate)::before {
+  content: '';
+  display: block;
+  height: 100%;
+  background: var(--primary-foreground);
+  clip-path: polygon(14% 52%, 26% 40%, 42% 56%, 74% 24%, 86% 36%, 42% 80%);
+}
+input[type='checkbox']:indeterminate::before {
+  clip-path: inset(43% 20%);
+}
+input[type='checkbox']:disabled {
+  opacity: 0.5;
+}
+select {
+  border-color: var(--input);
+}
+[role='switch'][aria-checked='true'] {
+  background: var(--primary);
+}
+[role='switch'][aria-checked='false'] {
+  background: var(--input);
+}
+
+/* ---- Cards and tables ---- */
+
+[data-slot='card-header']:has(+ [data-slot='card-content']) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+/* Upstream mixes these tints with `transparent` in oklch, which turns our blue greys pink */
+.surface-inset,
+[data-slot='card'] [class*='surface-inset'] {
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+/* `html` because upstream's rule has no layer either: the selectors would tie */
+html
+  [data-slot='card']
+  > [data-slot='card-content']:last-child
+  > form:last-child
+  > [data-slot='field-group']
+  > [data-slot='field'][data-orientation='horizontal']:last-child {
+  background: var(--form-footer, color-mix(in srgb, var(--muted) 40%, transparent));
+}
+
+[data-slot='table-head'] {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+:is([data-slot='table-head'], [data-slot='table-cell']):not(:has(input[type='checkbox'])) {
+  padding-inline: 0.75rem;
+}
+:is([data-slot='table-head'], [data-slot='table-cell']):not(:has(input[type='checkbox'])):first-child {
+  padding-left: 1.25rem;
+}
+:is([data-slot='table-head'], [data-slot='table-cell']):last-child {
+  padding-right: 1.25rem;
+}
+[data-slot='table-body'] [data-slot='table-row']:hover {
+  background: var(--muted);
+}
+
+/* ---- Menus, dialogs, search, toasts ---- */
+
+[data-slot='dropdown-menu-content'],
+[data-slot='dropdown-menu-sub-content'] {
+  padding: 0.375rem;
+  border-radius: var(--radius-xl);
+}
+[data-slot='select-content'] {
+  border-radius: var(--radius-xl);
+}
+:is(
+  [data-slot='dropdown-menu-item'],
+  [data-slot='dropdown-menu-sub-trigger'],
+  [data-slot='dropdown-menu-checkbox-item'],
+  [data-slot='dropdown-menu-radio-item'],
+  [data-slot='select-item'],
+  [data-slot='command-item']
+) {
+  min-height: 2.25rem;
+  padding-left: 0.625rem;
+  gap: 0.625rem;
+}
+:is([data-slot='dropdown-menu-item'], [data-slot='dropdown-menu-radio-item'], [data-slot='command-item']):not(
+    [data-variant='destructive']
+  )
+  > svg {
+  color: var(--muted-foreground);
+}
+[data-slot='dropdown-menu-item'][data-variant='destructive']:focus {
+  background: var(--destructive-soft);
+}
+:is([data-slot='dropdown-menu-label'], [data-slot='select-label']) {
+  padding-inline: 0.625rem;
+  font-weight: 400;
+}
+[data-slot='dropdown-menu-separator'] {
+  margin: 0.375rem 0.25rem;
+}
+
+:is([data-slot='dialog-overlay'], [data-slot='sheet-overlay']) {
+  background: rgb(6 17 29 / 0.55);
+  backdrop-filter: none;
+}
+[data-slot='dialog-content'].p-4 {
+  padding: 1.5rem;
+}
+[data-slot='dialog-content'].p-4 [data-slot='dialog-footer'] {
+  margin: 0 -1.5rem -1.5rem;
+  padding: 0.5rem 1.5rem 1.5rem;
+  border-top: 0;
+  background: none;
+}
+
+[data-slot='command-input-wrapper'] {
+  height: 3.25rem;
+  padding-inline: 1rem;
+}
+[data-slot='command-input'] {
+  font-size: 1rem;
+}
+[data-slot='command-item'][data-selected='true'] {
+  background: var(--accent);
+}
+
+[data-slot='tooltip-content'] {
+  border-radius: var(--radius-sm);
+}
+
+[data-sonner-toast][data-type='success'] [data-icon] {
+  color: var(--success);
+}
+[data-sonner-toast][data-type='error'] [data-icon] {
+  color: var(--destructive);
+}
+
+/* ---- Top bar (its height stays: full-height screens are sized around it) ---- */
+
+[data-slot='sidebar-inset'] > header {
+  background: var(--card);
+}
+
+/* ---- Sign-in, setup, sign-up, invites: logo.tsx's panel on the left half, the form on the right ---- */
+
+[data-slot='brand'] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 1.5rem;
+  font: 700 1.5rem/2rem var(--font-display);
+}
+[data-slot='brand'] > svg {
+  color: var(--cybros-mint);
+}
+/* Full pages only: app consent shows the logo inside the admin */
+.min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) {
+  background: var(--card);
+}
+.min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) [data-slot='card'] {
+  box-shadow: none;
+  --form-footer: none;
+}
+.min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) [data-slot='card-title'] {
+  font-size: 2.5rem;
+  line-height: 2.75rem;
+  letter-spacing: -0.02em;
+}
+@media (width >= 64rem) {
+  .min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) {
+    padding-left: calc(50% + 2.5rem);
+  }
+  .min-h-svh > [data-slot='brand'],
+  .min-h-svh > div > [data-slot='brand'] {
+    position: fixed;
+    inset: 0 50% 0 0;
+    overflow: hidden;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin: 0;
+    padding: 3rem;
+    background: var(--cybros-ink);
+    color: #fff;
+  }
+  .min-h-svh > [data-slot='brand'] > :is(svg, p),
+  .min-h-svh > div > [data-slot='brand'] > :is(svg, p) {
+    display: block;
+  }
+  [data-slot='brand'] > p {
+    color: var(--sidebar-foreground);
+    font: 400 0.875rem/1.25rem var(--font-sans);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='skeleton'],
+  [data-slot='brand-loader'] path {
+    animation: none;
+  }
+}
+
+/* ---- Upstream utilities ending in `!` ----
+   Important rules reverse the layer order, so these can only be beaten by an important rule in an earlier layer.
+   Each says which utility it beats. */
+
+@layer theme {
+  /* An inline style in SidebarProvider, not a utility */
+  [data-slot='sidebar-wrapper'] {
+    --sidebar-width: 15.5rem !important;
+    --sidebar-width-icon: 4rem !important;
+  }
+  /* group-data-[collapsible=icon]:size-8! and :p-2! */
+  [data-collapsible='icon'] [data-sidebar='menu-button'][data-size='default'] {
+    width: 2.5rem !important;
+    height: 2.25rem !important;
+    padding: 0 0.6875rem !important;
+  }
+  [data-collapsible='icon'] [data-sidebar='menu-button'][data-size='default'][data-active] {
+    height: 2.625rem !important;
+  }
+}
+[data-collapsible='icon'] [data-slot='sidebar-menu-button'][data-active]::after {
+  left: 0.6875rem;
+}
+[data-collapsible='icon'] :is([data-slot='sidebar-header'], [data-slot='sidebar-group'], [data-slot='sidebar-footer']) {
+  padding-inline: 0.75rem;
+}
