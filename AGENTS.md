@@ -1,0 +1,64 @@
+# Instructions for agents
+
+This repo (`CybrosDev/shopnex`) is a fork of `shopnex-ai/shopnex`. We ship it as **GetStore**, with our own design, and
+keep merging new features from upstream.
+
+## Override, never modify
+
+Do not edit upstream's CSS classes, components or other existing files to change how something looks. Put our change in
+a new file that overrides it. Every line we change in an upstream file is a merge conflict waiting to happen.
+
+An upstream file is any file that exists on `shopnex-ai/shopnex` `main`. Our files are the ones only we have.
+
+- **All admin branding lives in `apps/admin-ui/src/brand/`** (static files in `apps/admin-ui/public/getstore/`).
+- **Colors, shadows, fonts:** redefine the existing CSS variables in our stylesheet. Use the same names
+  (`--primary`, `--sidebar`, …); do not add a second set.
+- **Component looks:** target the attributes the components already render (`data-slot`, `data-sidebar`, `data-active`,
+  `data-variant`, `data-size`). Do not add classes to their JSX, and do not select on Tailwind class names unless
+  there is no attribute to use.
+- **Logo and product name:** swap them at build time from `src/brand/`. Do not edit the files that show them.
+- **Never copy an upstream component** to restyle it. The copy stops getting upstream's fixes. The logo module is the
+  only one we replace.
+- **Our own features** go in new files, connected through a hook as small as possible.
+
+### Hooks
+
+A hook is the one line in an upstream file that loads our code. Mark it with a `GetStore hook` comment. These are the
+only ones allowed:
+
+| File                                       | What it does                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `apps/admin-ui/src/routes/admin/route.tsx` | Imports our stylesheet, so it loads on admin pages only                               |
+| `apps/admin-ui/vite.config.ts`             | Adds our plugin, which swaps the logo and product name (an import and a plugin entry) |
+
+If something cannot be done without another change to an upstream file, stop and ask. If the answer is yes, add the hook
+to this table in the same commit.
+
+### CSS that wins
+
+- Keep override rules outside any `@layer`. Tailwind's utilities are layered, so ours win without `!important`.
+- The exception is an upstream utility ending in `!` (such as `size-8!`). Important rules reverse the layer order, so
+  override it with an `!important` rule inside `@layer theme`, with a comment naming the utility.
+- Set variables on `html:root` and `html.dark`, so they win whatever order the stylesheets load in.
+
+### Leave alone
+
+- Hosted checkout, the unsubscribe page and storefront themes: they carry the merchant's look, not ours.
+- Technical names: `@shopnex/*` packages, `create-shopnex`, environment variables, headers, routes, database names.
+- `LICENSE` and upstream's copyright notice.
+
+## Design
+
+The design system is <https://claude.ai/artifact/63GQXo3br9d5TtPT18ELY3>. Read its `project/README.md` before any visual
+work, and take values from its `project/tokens.json`.
+
+## Before you finish
+
+List every upstream file you touched. It should show only the hooks above:
+
+```sh
+git fetch https://github.com/shopnex-ai/shopnex.git main
+git diff --diff-filter=MDR --stat "$(git merge-base HEAD FETCH_HEAD)" -- .
+```
+
+Open pull requests on our repo: `gh pr create --repo CybrosDev/shopnex`. In a fork, `gh` may pick upstream otherwise.
