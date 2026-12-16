@@ -1,0 +1,26 @@
+// GetStore branding is laid over upstream's files at build time (src/brand): this notices when a merge moved them
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { describe, test } from 'node:test'
+import { strings } from '../src/brand/strings'
+import { rebrand } from '../src/brand/vite-plugin'
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+
+describe('GetStore branding', () => {
+  for (const { file, from, to } of strings)
+    test(`${file} still says "${from}"`, () => {
+      assert.ok(read(`../src/${file}`).includes(from))
+      assert.ok(rebrand(file).includes(to))
+    })
+
+  test("our logo module exports everything upstream's does", () => {
+    const names = (code: string) => [...code.matchAll(/^export (?:function|const) (\w+)/gm)].map((m) => m[1]).sort()
+    assert.deepEqual(names(read('../src/brand/logo.tsx')), names(read('../src/components/admin/shopnex-logo.tsx')))
+  })
+
+  test('the files the stylesheet and the page head point to exist', () => {
+    for (const name of ['favicon.svg', 'urbanist-bold-latin.woff2'])
+      assert.ok(existsSync(new URL(`../public/getstore/${name}`, import.meta.url)))
+  })
+})
