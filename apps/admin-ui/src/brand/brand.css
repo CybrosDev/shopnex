@@ -58,15 +58,16 @@ html:root {
   --chart-4: #b3477d;
   --chart-5: #74899c;
 
-  --sidebar: #0b2036;
-  --sidebar-foreground: #dbe8f1;
-  --sidebar-muted: #9bb2c6;
-  --sidebar-primary: var(--cybros-mint);
-  --sidebar-primary-foreground: var(--cybros-ink);
-  --sidebar-accent: #1a3653;
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #244360;
-  --sidebar-ring: var(--cybros-mint);
+  /* Light with the page, where the design has ink. Mint can't be seen on white: the bar is its darker chart green */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0b2036;
+  --sidebar-muted: #4b6176;
+  --sidebar-primary: #12967a;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e3edf4;
+  --sidebar-accent-foreground: #0b2036;
+  --sidebar-border: #d2dee7;
+  --sidebar-ring: #2a62a6;
 
   /* Upstream draws outlines as a ring in the shadow, not as a border, so the ring is part of these.
      Field has no token: it is the `input` outline and nothing else. Buttons use their border (see Buttons). */
@@ -106,8 +107,14 @@ html.dark {
   --chart-5: #8fa6ba;
 
   --sidebar: #06111d;
+  --sidebar-foreground: #dbe8f1;
+  --sidebar-muted: #9bb2c6;
+  --sidebar-primary: var(--cybros-mint);
+  --sidebar-primary-foreground: var(--cybros-ink);
   --sidebar-accent: #162d46;
+  --sidebar-accent-foreground: #ffffff;
   --sidebar-border: #1d3854;
+  --sidebar-ring: var(--cybros-mint);
 
   --elevation-card: 0 0 0 1px var(--border);
   --elevation-flyout: 0 0 0 1px var(--border), 0 16px 32px -8px rgb(0 0 0 / 0.6);
@@ -166,7 +173,7 @@ html:root {
 
 [data-slot='brand-tile'] {
   background: var(--cybros-ink);
-  border-color: var(--sidebar-border);
+  border-color: #244360;
 }
 [data-slot='brand-loader'] path {
   stroke-dasharray: 1;
@@ -219,7 +226,7 @@ html:root {
   outline-offset: -2px;
 }
 
-/* ---- Sidebar: ink in both themes ---- */
+/* ---- Sidebar ---- */
 
 /* What upstream draws in here with the page's colors (muted text, outlines, the search box) uses the sidebar's */
 [data-sidebar='sidebar'] {
@@ -269,7 +276,7 @@ html:root {
   background: var(--sidebar-accent);
 }
 
-/* The current item: the mint bar under its icon, from the barred O in the Cybros wordmark */
+/* The current item: a green bar under its icon, from the barred O in the Cybros wordmark */
 :is([data-slot='sidebar-menu-button'], [data-slot='sidebar-menu-sub-button'])[data-active] {
   height: 2.625rem;
   background: var(--sidebar-accent);
@@ -587,7 +594,7 @@ html
     display: block;
   }
   [data-slot='brand'] > p {
-    color: var(--sidebar-foreground);
+    color: #dbe8f1;
     font: 400 0.875rem/1.25rem var(--font-sans);
   }
 }
