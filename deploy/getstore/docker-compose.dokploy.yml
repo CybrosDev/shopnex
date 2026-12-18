@@ -1,6 +1,7 @@
 # GetStore on Dokploy. A copy of ../docker-compose.dokploy.yml (upstream's, never edited here) with two differences:
 #   1. Our images, ghcr.io/cybrosdev/getstore*, built from main by .github/workflows/getstore-images.yaml
 #   2. No `db` service: ShopNex and the apps use the server's own Postgres through DATABASE_URL
+#      (db-init creates that database on the first deploy)
 # After merging upstream, check what changed in their file and copy it here:
 #   git diff ORIG_HEAD HEAD -- deploy/docker-compose.dokploy.yml
 #
@@ -8,16 +9,44 @@
 #   DATABASE_URL=postgres://getstore:<password>@host.docker.internal:5432/getstore
 #   APP_URL, SHOPNEX_SECRET, TENANCY_MODE, OPEN_SIGNUP, ROOT_DOMAIN, <NAME>_APP_URL, <NAME>_APP_KEY, COMPOSE_PROFILES
 #   GETSTORE_VERSION (optional): sha-<commit> pins every image to that build, to roll back. Default: main
+#   DATABASE_ADMIN_URL (optional): a superuser URL for db-init, e.g. postgres://postgres:pw@host.docker.internal:5432/postgres.
+#     Without it db-init uses DATABASE_URL's user, which then needs CREATEDB.
 # The server's Postgres must listen on the Docker gateway (listen_addresses = 'localhost,172.17.0.1') and allow
-# containers in pg_hba.conf (host getstore getstore 172.16.0.0/12 scram-sha-256). Keep 5432 closed to the internet.
+# containers in pg_hba.conf (host all all 172.16.0.0/12 scram-sha-256). Keep 5432 closed to the internet.
 name: getstore
 
 x-host-db: &host-db # host.docker.internal is the server itself, where Postgres runs
   extra_hosts: ['host.docker.internal:host-gateway']
 
 services:
+  # Creates the database named in DATABASE_URL (owned by its user) when it does not exist yet, then exits.
+  # The tables are made by the shopnex container itself (deploy/start.sh runs the migrations).
+  db-init:
+    <<: *host-db
+    image: postgres:17
+    restart: 'no'
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      DATABASE_ADMIN_URL: ${DATABASE_ADMIN_URL:-}
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        url=$${DATABASE_URL%%\?*}
+        db=$${url##*/}
+        rest=$${url#*://}
+        user=$${rest%%[:@]*}
+        admin=$${DATABASE_ADMIN_URL:-$${url%/*}/postgres}
+        if psql "$$admin" -tAc "SELECT 1 FROM pg_database WHERE datname = '$$db'" | grep -q 1; then
+          echo "Database $$db exists"
+        else
+          psql "$$admin" -c "CREATE DATABASE \"$$db\" OWNER \"$$user\""
+        fi
+
   shopnex:
     <<: *host-db
+    depends_on:
+      db-init: { condition: service_completed_successfully }
     image: ghcr.io/cybrosdev/getstore:${GETSTORE_VERSION:-main}
     pull_policy: always
     restart: unless-stopped
@@ -61,6 +90,8 @@ services:
 
   cj-dropshipping:
     <<: *host-db
+    depends_on:
+      db-init: { condition: service_completed_successfully }
     profiles: [cj]
     image: ghcr.io/cybrosdev/getstore-cj-dropshipping:${GETSTORE_VERSION:-main}
     pull_policy: always
@@ -87,6 +118,8 @@ services:
 
   reviews:
     <<: *host-db
+    depends_on:
+      db-init: { condition: service_completed_successfully }
     profiles: [reviews]
     image: ghcr.io/cybrosdev/getstore-reviews:${GETSTORE_VERSION:-main}
     pull_policy: always
