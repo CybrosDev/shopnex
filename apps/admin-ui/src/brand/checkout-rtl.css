@@ -1,0 +1,36 @@
+/* Hosted checkout, right to left. Loaded only for a checkout in such a language (rtl.tsx), so it can't change another.
+   The checkout's markup has no data-slot on these parts: they are found by the utility that points left or right. */
+html[dir='rtl'] {
+  --font-sans: 'Geist', 'Noto Naskh Arabic', sans-serif;
+
+  & .text-right {
+    text-align: left;
+  }
+  & .text-left,
+  & [data-slot='field-description'] {
+    text-align: right;
+  }
+  /* The quantity on a line's picture */
+  & .-right-2 {
+    right: auto;
+    left: -0.5rem;
+  }
+  & .ml-2 {
+    margin-right: 0.5rem;
+    margin-left: 0;
+  }
+  & [data-slot='field-error'] ul {
+    margin-right: 1rem;
+    margin-left: 0;
+  }
+  /* What a buyer typed reads in its own direction: an email, "1 Main St" */
+  & address div,
+  & :is(input:is([type='email'], [type='tel'], [type='text'], :not([type])), textarea) {
+    unicode-bidi: plaintext;
+    text-align: right;
+  }
+  /* Letters of the Arabic script join: space between them breaks words */
+  & * {
+    letter-spacing: 0 !important;
+  }
+}

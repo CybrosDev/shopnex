@@ -40,4 +40,43 @@ export const strings: { file: string; from: string; to: string }[] = [
     from: 'connected to this ShopNex (',
     to: 'connected to this GetStore (',
   },
+  // Urdu and right-to-left checkout (rtl.tsx)
+  { file: 'lib/languages.ts', from: "  'hi',\n]", to: "  'hi',\n  'ur',\n]" },
+  {
+    file: 'screens/checkout/i18n.ts',
+    from: "import fr from './locales/fr.json'",
+    to: "import fr from './locales/fr.json'\nimport ur from './locales/ur.json'",
+  },
+  {
+    file: 'screens/checkout/i18n.ts',
+    from: '  es: flattenMessages(es),',
+    to: '  es: flattenMessages(es),\n  ur: flattenMessages(ur),',
+  },
+  {
+    file: 'routes/__root.tsx',
+    from: "import '../styles.css'",
+    to: "import '../styles.css'\nimport { usePageDirection } from '@/brand/rtl'",
+  },
+  { file: 'routes/__root.tsx', from: '<html lang="en"', to: '<html lang="en" {...usePageDirection()}' },
+  {
+    file: 'routes/checkout/$token.tsx',
+    from: "import { checkoutText } from '@/screens/checkout/i18n'",
+    to: "import { checkoutText } from '@/screens/checkout/i18n'\nimport { checkoutLinks } from '@/brand/rtl'",
+  },
+  {
+    file: 'routes/checkout/$token.tsx',
+    from: '  head: ({ loaderData }) => ({',
+    to: '  head: ({ loaderData }) => ({\n    links: checkoutLinks(loaderData?.language),',
+  },
+  // The merchant's fonts have no Arabic script. Only a right-to-left checkout loads this one (rtl.tsx)
+  {
+    file: 'screens/checkout/branding.ts',
+    from: "`'${body}', system-ui, sans-serif`",
+    to: "`'${body}', 'Noto Naskh Arabic', system-ui, sans-serif`",
+  },
+  {
+    file: 'screens/checkout/checkout-page.tsx',
+    from: "'${branding.headingFont}',system-ui",
+    to: "'${branding.headingFont}','Noto Naskh Arabic',system-ui",
+  },
 ]

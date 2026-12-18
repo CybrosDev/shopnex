@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import { flattenMessages } from '@shopnex/storefront-sdk/i18n'
 import { strings } from '../src/brand/strings'
 import { rebrand } from '../src/brand/vite-plugin'
 
@@ -22,5 +23,14 @@ describe('GetStore branding', () => {
   test('the files the stylesheet and the page head point to exist', () => {
     for (const name of ['favicon.svg', 'urbanist-bold-latin.woff2'])
       assert.ok(existsSync(new URL(`../public/getstore/${name}`, import.meta.url)))
+  })
+
+  test('the checkout has every text in Urdu, with its placeholders', () => {
+    const texts = (language: string) =>
+      flattenMessages(JSON.parse(read(`../src/screens/checkout/locales/${language}.json`))) as Record<string, string>
+    const [en, ur] = [texts('en'), texts('ur')]
+    const placeholders = (text?: string) => (text?.match(/\{\{\s*\w+\s*\}\}/g) ?? []).sort()
+    assert.deepEqual(Object.keys(ur).sort(), Object.keys(en).sort())
+    for (const key of Object.keys(en)) assert.deepEqual(placeholders(ur[key]), placeholders(en[key]), key)
   })
 })
