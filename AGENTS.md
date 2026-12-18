@@ -26,16 +26,27 @@ An upstream file is any file that exists on `shopnex-ai/shopnex` `main`. Our fil
 A hook is the one line in an upstream file that loads our code. Mark it with a `GetStore hook` comment. These are the
 only ones allowed:
 
-| File                                       | What it does                                                                                |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `apps/admin-ui/src/routes/admin/route.tsx` | Links our stylesheet, so it loads on admin pages only (a `?url` import and a `links` entry) |
-| `apps/admin-ui/vite.config.ts`             | Adds our plugin, which swaps the logo and product name (an import and a plugin entry)       |
+| File                                       | What it does                                                                                            |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `apps/admin-ui/src/routes/admin/route.tsx` | Links our stylesheet, so it loads on admin pages only (a `?url` import and a `links` entry)             |
+| `apps/admin-ui/vite.config.ts`             | Adds our plugin, which swaps the logo and product name (an import and a plugin entry)                   |
+| `templates/storefront/astro.config.mjs`    | Adds our integration: right-to-left pages and Urdu account text (an import and an `integrations` entry) |
 
 If something cannot be done without another change to an upstream file, stop and ask. If the answer is yes, add the hook
 to this table in the same commit.
 
 The stylesheet is a link and not a plain CSS import: Vite merges plain imports into the one file that hosted checkout
 loads too.
+
+### Right-to-left languages
+
+Urdu is ours; upstream has no right-to-left language. Both parts only touch pages in such a language.
+
+- **Storefront:** `templates/storefront/src/getstore/`. It sets `dir="rtl"` and mirrors the theme's own stylesheets as they
+  are served. Do not write right-to-left styles per theme.
+- **Hosted checkout:** `rtl.tsx`, `checkout-rtl.css` and the last entries of `strings.ts` in `apps/admin-ui/src/brand/`.
+- **Text:** a `ur.json` next to each upstream locale file. When a merge adds keys to the English one, add them to `ur.json`
+  too: the tests fail until you do.
 
 ### CSS that wins
 

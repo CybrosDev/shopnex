@@ -1,0 +1,84 @@
+{
+  "cart": {
+    "checkout": "چیک آؤٹ",
+    "discount_code": "ڈسکاؤنٹ کوڈ",
+    "subtotal": "ذیلی کل",
+    "taxes_and_shipping_are_calculated_at": "ٹیکس اور شپنگ کا حساب چیک آؤٹ پر ہوگا۔"
+  },
+  "collection": {
+    "all_products": "تمام مصنوعات",
+    "apply": "لاگو کریں",
+    "clear_all": "سب صاف کریں",
+    "filter_availability": "دستیابی",
+    "filter_price": "قیمت",
+    "filter_product_type": "مصنوعات کی قسم",
+    "filter_tag": "ٹیگ",
+    "filter_vendor": "فروخت کنندہ",
+    "filters": "فلٹرز",
+    "first_page": "پہلا صفحہ",
+    "highest_price": "زیادہ سے زیادہ قیمت",
+    "in_stock": "اسٹاک میں موجود",
+    "lowest_price": "کم سے کم قیمت",
+    "next_page": "اگلا صفحہ",
+    "no_products_found": "کوئی پروڈکٹ نہیں ملی",
+    "no_products_found_period": "کوئی پروڈکٹ نہیں ملی۔",
+    "no_products_match_these_filters": "ان فلٹرز کے مطابق کوئی پروڈکٹ نہیں",
+    "price_from": "{{ amount }} سے",
+    "price_up_to": "{{ amount }} تک",
+    "search_for_something": "کچھ تلاش کریں",
+    "search_products": "مصنوعات تلاش کریں",
+    "sort": "ترتیب",
+    "sort_alphabetical": "حروفِ تہجی کے لحاظ سے، A–Z",
+    "sort_by": "ترتیب دیں بلحاظ",
+    "sort_featured": "نمایاں",
+    "sort_latest_arrivals": "تازہ ترین آمد",
+    "sort_price_high_low": "قیمت: زیادہ سے کم",
+    "sort_price_low_high": "قیمت: کم سے زیادہ"
+  },
+  "error": {
+    "continue_shopping": "خریداری جاری رکھیں",
+    "the_page_you_requested_does_not": "آپ کا مطلوبہ صفحہ موجود نہیں ہے۔"
+  },
+  "general": {
+    "account": "اکاؤنٹ",
+    "cart": "کارٹ",
+    "close": "بند کریں",
+    "main_navigation": "مرکزی",
+    "menu": "مینو",
+    "no": "نہیں",
+    "pagination": "صفحہ بندی",
+    "search": "تلاش کریں",
+    "shop": "خریداری",
+    "skip_to_content": "مواد پر جائیں",
+    "yes": "ہاں"
+  },
+  "js": {
+    "cart": {
+      "adding": "شامل ہو رہا ہے…",
+      "code_not_applicable": "کوڈ ”{{ code }}“ اس کارٹ پر لاگو نہیں ہو سکتا۔",
+      "continue_shopping": "خریداری جاری رکھیں",
+      "discount": "رعایت ({{ code }})",
+      "empty": "لگتا ہے آپ نے ابھی تک کچھ شامل نہیں کیا، آئیے شروع کرتے ہیں!",
+      "not_enough_stock": "اسٹاک میں کافی مقدار نہیں",
+      "one_fewer": "ایک کم کریں",
+      "one_more": "ایک اور شامل کریں",
+      "remove": "ہٹائیں"
+    },
+    "product": {
+      "add_to_cart": "کارٹ میں شامل کریں",
+      "sold_out": "فروخت ہو چکا",
+      "unavailable": "دستیاب نہیں"
+    }
+  },
+  "product": {
+    "add_to_cart": "کارٹ میں شامل کریں",
+    "description": "تفصیل",
+    "details": "تفصیلات",
+    "from": "کم از کم",
+    "regular_price": "عام قیمت",
+    "sale_price": "رعایتی قیمت",
+    "sold_out": "فروخت ہو چکا",
+    "view_file": "فائل دیکھیں",
+    "you_may_also_like": "آپ کو یہ بھی پسند آ سکتا ہے"
+  }
+}

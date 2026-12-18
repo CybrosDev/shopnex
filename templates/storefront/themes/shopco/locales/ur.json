@@ -1,0 +1,99 @@
+{
+  "cart": {
+    "add_promo_code": "پرومو کوڈ درج کریں",
+    "go_to_checkout": "چیک آؤٹ پر جائیں",
+    "order_summary": "آرڈر کا خلاصہ",
+    "shipping_and_taxes_are_calculated_at": "شپنگ اور ٹیکس کا حساب چیک آؤٹ پر ہوگا۔",
+    "subtotal": "ذیلی کل",
+    "title": "آپ کا کارٹ",
+    "total": "کل"
+  },
+  "collection": {
+    "all_products": "تمام مصنوعات",
+    "apply": "لاگو کریں",
+    "clear_all": "سب صاف کریں",
+    "clear_filters": "فلٹرز صاف کریں",
+    "collections": "کلیکشنز",
+    "filter_availability": "دستیابی",
+    "filter_price": "قیمت",
+    "filter_product_type": "مصنوعات کی قسم",
+    "filter_tag": "ٹیگ",
+    "filter_vendor": "فروخت کنندہ",
+    "filters": "فلٹرز",
+    "first_page": "پہلا صفحہ",
+    "highest_price": "زیادہ سے زیادہ قیمت",
+    "in_stock": "اسٹاک میں موجود",
+    "lowest_price": "کم سے کم قیمت",
+    "no_products_found": "کوئی پروڈکٹ نہیں ملی",
+    "no_products_match_these_filters": "ان فلٹرز کے مطابق کوئی پروڈکٹ نہیں",
+    "nothing_here_yet": "یہاں ابھی کچھ نہیں",
+    "on_this_page": "اس صفحے پر",
+    "price_from": "{{ amount }} سے",
+    "price_up_to": "{{ amount }} تک",
+    "search_for_something": "کچھ تلاش کریں",
+    "search_products": "مصنوعات تلاش کریں",
+    "see_all_products": "تمام مصنوعات دیکھیں",
+    "sort": "ترتیب",
+    "sort_alphabetical": "حروفِ تہجی کے لحاظ سے، A–Z",
+    "sort_by_colon": "ترتیب دیں بلحاظ:",
+    "sort_featured": "نمایاں",
+    "sort_latest_arrivals": "تازہ ترین آمد",
+    "sort_price_high_low": "قیمت: زیادہ سے کم",
+    "sort_price_low_high": "قیمت: کم سے زیادہ"
+  },
+  "error": {
+    "keep_shopping": "خریداری جاری رکھیں",
+    "the_page_youre_looking_for_doesnt": "جو صفحہ آپ تلاش کر رہے ہیں وہ موجود نہیں یا منتقل کر دیا گیا ہے۔",
+    "this_page_isnt_here": "یہ صفحہ یہاں نہیں ہے"
+  },
+  "general": {
+    "account": "اکاؤنٹ",
+    "add_your_email_tools_form_url": "سائن اپ فارم دکھانے کے لیے Theme settings ← Newsletter form URL میں اپنے ای میل ٹول کے فارم کا URL درج کریں۔",
+    "announcements": "اعلانات",
+    "breadcrumb": "صفحے کا راستہ",
+    "cart": "کارٹ",
+    "close": "بند کریں",
+    "enter_your_email_address": "اپنا ای میل ایڈریس درج کریں",
+    "home": "ہوم",
+    "links": "لنکس",
+    "main_navigation": "مرکزی",
+    "menu": "مینو",
+    "new_arrivals": "نئی آمد",
+    "next": "اگلا",
+    "no": "نہیں",
+    "search": "تلاش کریں",
+    "shop": "خریداری",
+    "subscribe_to_newsletter": "نیوز لیٹر سبسکرائب کریں",
+    "yes": "ہاں"
+  },
+  "js": {
+    "cart": {
+      "adding": "شامل ہو رہا ہے…",
+      "code_not_applicable": "کوڈ ”{{ code }}“ اس کارٹ پر لاگو نہیں ہو سکتا۔",
+      "discount": "رعایت ({{ code }})",
+      "empty": "آپ کا کارٹ خالی ہے۔",
+      "not_enough_stock": "اسٹاک میں کافی مقدار نہیں",
+      "one_fewer": "ایک کم کریں",
+      "one_more": "ایک اور شامل کریں",
+      "remove": "ہٹائیں",
+      "start_shopping": "خریداری شروع کریں"
+    },
+    "product": {
+      "add_to_cart": "کارٹ میں شامل کریں",
+      "sold_out": "فروخت ہو چکا",
+      "unavailable": "دستیاب نہیں"
+    }
+  },
+  "product": {
+    "add_to_cart": "کارٹ میں شامل کریں",
+    "from": "کم از کم",
+    "one_fewer": "ایک کم کریں",
+    "one_more": "ایک اور شامل کریں",
+    "product_details": "پروڈکٹ کی تفصیلات",
+    "shipping_returns": "شپنگ اور واپسی",
+    "sold_out": "فروخت ہو چکا",
+    "specifications": "خصوصیات",
+    "view_file": "فائل دیکھیں",
+    "you_might_also_like": "آپ کو یہ بھی پسند آ سکتا ہے"
+  }
+}
