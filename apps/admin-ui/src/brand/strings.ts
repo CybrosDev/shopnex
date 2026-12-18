@@ -1,0 +1,43 @@
+// The places where the admin says "ShopNex" to the person using it and means this product. vite-plugin.ts replaces each
+// `from` with its `to`, and the build fails when one is no longer in its file (an upstream merge reworded it).
+// Not here on purpose: the update notice, the ShopNex marketplace, and ShopNex as a CSV format or an import source.
+// Paths are relative to src/.
+export const strings: { file: string; from: string; to: string }[] = [
+  { file: 'routes/__root.tsx', from: "title: 'ShopNex Admin'", to: "title: 'GetStore admin'" },
+  // Every page has this link, hosted checkout too
+  { file: 'routes/__root.tsx', from: "href: '/favicon.svg'", to: "href: '/getstore/favicon.svg'" },
+  { file: 'components/admin/app-sidebar.tsx', from: "'ShopNex Admin'", to: "'GetStore admin'" },
+  { file: 'screens/setup/setup-form.tsx', from: 'Welcome to ShopNex', to: 'Welcome to GetStore' },
+  {
+    file: 'screens/settings/payment-methods-card.tsx',
+    from: 'happen outside ShopNex.',
+    to: 'happen outside GetStore.',
+  },
+  { file: 'screens/settings/webhooks-card.tsx', from: 'ShopNex POSTs a signed', to: 'GetStore POSTs a signed' },
+  {
+    file: 'screens/products/import-products.tsx',
+    from: 'Bring products into ShopNex',
+    to: 'Bring products into GetStore',
+  },
+  {
+    file: 'screens/products/export-products.tsx',
+    from: 'Download your ShopNex catalog',
+    to: 'Download your GetStore catalog',
+  },
+  { file: 'screens/apps/app-registry-card.tsx', from: 'for this ShopNex install', to: 'for this GetStore install' },
+  {
+    file: 'screens/apps/app-registry-card.tsx',
+    from: 'ShopNex keeps the public half',
+    to: 'GetStore keeps the public half',
+  },
+  {
+    file: 'screens/online-store/themes/current-theme.tsx',
+    from: 'added when ShopNex can reach',
+    to: 'added when GetStore can reach',
+  },
+  {
+    file: 'screens/online-store/themes/[id]/preview-frame.tsx',
+    from: 'connected to this ShopNex (',
+    to: 'connected to this GetStore (',
+  },
+]
