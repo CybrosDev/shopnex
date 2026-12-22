@@ -1,9 +1,11 @@
 // The name of the person, and the stock check on demand.
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Hono } from 'hono'
+import { currencyOf } from '../costing'
 import { checkDrift } from '../drift'
 import { InputError } from '../input'
 import { log } from '../log'
+import { countToCost } from '../opening-costs'
 import { SettingsPage } from '../pages/settings'
 import { users } from '../schema'
 import { text } from '../text'
@@ -21,7 +23,8 @@ export function settingsRoutes({ shopnex, db }: Deps) {
     const key = keyOf(session)
     const name = (await staffNames(db, key)).get(session.userId)
     const checkedAt = (await readShop(db, key))?.checkedAt ?? null
-    return c.html(<SettingsPage name={name} checkedAt={checkedAt} zone={zoneOf(c)} />)
+    const toCost = await countToCost(db, key, await currencyOf(db, key))
+    return c.html(<SettingsPage name={name} checkedAt={checkedAt} toCost={toCost} zone={zoneOf(c)} />)
   })
 
   app.post('/api/name', async (c) => {

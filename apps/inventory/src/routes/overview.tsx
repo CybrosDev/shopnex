@@ -4,14 +4,17 @@ import { and, desc, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { Hono } from 'hono'
 import type { ShopContext } from '@shopnex/app'
-import { checkReason, resolveOverwrite, settleRemoved } from '../adjustments'
+import { checkReason, resolveOverwrite } from '../adjustments'
+import { currencyOf } from '../costing'
 import { type Db, type ShopKey, withShop } from '../db'
 import { acceptDrift, differenceNow, openDrifts } from '../drift'
+import { InputError } from '../input'
 import { log } from '../log'
+import { carryOver, removedStock, writeOff } from '../opening-costs'
 import { type Change, type Refusal, refusalText } from '../outbox'
 import { type OverviewData, OverviewPage, SHOWN, SetupPage } from '../pages/overview'
 import { purchasesOf } from '../receiving'
-import { drifts, movements, outbox } from '../schema'
+import { drifts, movements, outbox, variants } from '../schema'
 import { setUp } from '../sync'
 import { text } from '../text'
 import {
@@ -22,10 +25,12 @@ import {
   findItems,
   keyOf,
   notFound,
+  queryOf,
   readForm,
   readNote,
   readShop,
   requireName,
+  searchItems,
   staffNames,
   zoneOf,
 } from './shared'
@@ -33,6 +38,8 @@ import {
 // How long the overview waits for the setup before it says that the products are being read
 const SETUP_WAIT_MS = 1000
 const REFUSED_DAYS = 7
+/** The most items that a search shows */
+const FOUND = 10
 
 export function overviewRoutes({ shopnex, db, appUrl }: Deps) {
   const app = new Hono()
@@ -59,7 +66,20 @@ export function overviewRoutes({ shopnex, db, appUrl }: Deps) {
     const names = await staffNames(db, key)
     const data = await readOverview(db, key, names)
     const named = names.has(session.userId)
-    return c.html(<OverviewPage data={data} named={named} canAdjust={shop.canAdjust} zone={zoneOf(c)} />)
+    // The search for the item that gets the cost of a removed one
+    const [id, q] = [c.req.query('carry') ?? '', queryOf(c)]
+    const found = id && q ? await searchItems(db, key, q, FOUND + 1) : []
+    const carry = { id, q, found: found.slice(0, FOUND), more: found.length > FOUND }
+    return c.html(
+      <OverviewPage
+        data={data}
+        carry={carry}
+        currency={shop.currency}
+        named={named}
+        canAdjust={shop.canAdjust}
+        zone={zoneOf(c)}
+      />,
+    )
   })
 
   app.post('/api/drifts/:variantId/accept', async (c) => {
@@ -86,20 +106,17 @@ export function overviewRoutes({ shopnex, db, appUrl }: Deps) {
     return c.json({ message: text.review.accepted })
   })
 
-  /** What is to be reviewed about a movement of the shop. Undefined when it has no such movement */
-  async function findReview(key: ShopKey, id: string) {
-    if (!UUID.test(id)) return undefined
-    const [row] = await db
-      .select({ review: movements.review })
-      .from(movements)
-      .where(and(eq(movements.instance, key.instance), eq(movements.shopId, key.shopId), eq(movements.id, id)))
-    return row
+  /** Whether the shop has this movement */
+  async function isMovement(key: ShopKey, id: string): Promise<boolean> {
+    if (!UUID.test(id)) return false
+    const ours = and(eq(movements.instance, key.instance), eq(movements.shopId, key.shopId), eq(movements.id, id))
+    return (await db.$count(movements, ours)) > 0
   }
 
   app.post('/api/movements/:id/restore', async (c) => {
     const session = await shopnex.authenticate(c)
     const id = c.req.param('id')
-    if (!(await findReview(keyOf(session), id))) return notFound(c)
+    if (!(await isMovement(keyOf(session), id))) return notFound(c)
     await requireName(db, keyOf(session), session.userId)
     return answer(c, (await resolveOverwrite(db, session, id, 'restore', session.userId)) ?? { status: 'done' })
   })
@@ -108,15 +125,38 @@ export function overviewRoutes({ shopnex, db, appUrl }: Deps) {
     const session = await shopnex.authenticate(c)
     const key = keyOf(session)
     const id = c.req.param('id')
-    const found = await findReview(key, id)
-    if (!found) return notFound(c)
+    if (!(await isMovement(key, id))) return notFound(c)
     await requireName(db, key, session.userId)
-    if (found.review === 'variant_removed') {
-      await settleRemoved(db, key, id)
-      return c.json({ message: text.review.seen })
-    }
     await resolveOverwrite(db, session, id, 'keep', session.userId)
     return c.json({ message: text.review.kept })
+  })
+
+  app.post('/api/movements/:id/carry/:variantId', async (c) => {
+    const { userId, ...session } = await shopnex.authenticate(c)
+    const key = keyOf(session)
+    const { id, variantId } = c.req.param()
+    const target = and(
+      eq(variants.instance, key.instance),
+      eq(variants.shopId, key.shopId),
+      eq(variants.variantId, variantId),
+      isNull(variants.removedAt),
+    )
+    if (variantId.includes('\0') || !(await isMovement(key, id)) || (await db.$count(variants, target)) === 0)
+      return notFound(c)
+    await requireName(db, key, userId)
+    const { units } = await withShop(db, key, (tx) => carryOver(tx, key, id, variantId, userId))
+    if (units === 0) return c.json({ error: text.review.noTarget }, 409)
+    return c.json({ message: text.review.carried(units) })
+  })
+
+  app.post('/api/movements/:id/write-off', async (c) => {
+    const { userId, ...session } = await shopnex.authenticate(c)
+    const key = keyOf(session)
+    const id = c.req.param('id')
+    if (!(await isMovement(key, id))) return notFound(c)
+    await requireName(db, key, userId)
+    if (!(await withShop(db, key, (tx) => writeOff(tx, key, id, userId)))) throw new InputError(text.review.settled)
+    return c.json({ message: text.review.writtenOff })
   })
 
   return app
@@ -184,6 +224,14 @@ async function readOverview(db: Db, key: ShopKey, names: Map<string, string>): P
     changes.filter((c) => c.kind === 'receipt' || c.kind === 'reversal').flatMap((c) => c.movementId ?? []),
   )
 
+  const removed = reviews.filter((r) => r.review === 'variant_removed').slice(0, SHOWN + 1)
+  const stock = await removedStock(
+    db,
+    key,
+    removed.map((r) => r.id),
+    await currencyOf(db, key),
+  )
+
   const toReview = reviews.map((r) => ({ ...r, item: item(r.variantId), at: r.liveAt ?? r.recordedAt }))
   const openIds = new Set(reviews.map((r) => r.id))
   const waiting = changes.filter((c) => c.status === 'pending')
@@ -207,7 +255,10 @@ async function readOverview(db: Db, key: ShopKey, names: Map<string, string>): P
     overwrites: toReview
       .filter((r) => r.review === 'possible_overwrite')
       .map((r) => ({ ...r, restoring: restoring.has(r.id) })),
-    removed: toReview.filter((r) => r.review === 'variant_removed').map((r) => ({ ...r, units: -r.change })),
+    removed: toReview.flatMap((r) => {
+      const left = stock.get(r.id)
+      return left ? [{ ...r, ...left }] : []
+    }),
     waiting: waiting.map(change),
     refused: refused
       // A refused restore no longer matters once its edit was settled

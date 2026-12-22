@@ -1,12 +1,16 @@
 // What staff do to the stock from the app: changes with a reason, and settling an edit that undid other changes.
-import { and, eq, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { ShopContext } from '@shopnex/app'
+import { latestUnitCost } from './costing'
 import { type Db, type ShopKey, withShop } from './db'
 import { InputError } from './input'
-import type { AdjustReason } from './ledger'
+import type { AdjustReason, NewMovement } from './ledger'
 import { type PushResult, enqueue, ofRow, push } from './outbox'
 import { movements, outbox } from './schema'
 import { text } from './text'
+
+/** What the outbox keeps of an adjustment, for its movement */
+export type Adjustment = Pick<NewMovement, 'type' | 'note' | 'inCostMinor' | 'currency'>
 
 /** Which way each reason may change the stock. 0: both */
 const DIRECTION: Record<AdjustReason, -1 | 0 | 1> = {
@@ -41,23 +45,35 @@ export async function adjust(
     quantity: number
     reason: AdjustReason
     note?: string
+    /** Of units that come in, null when unknown. Left out: the latest known */
+    unitCost?: { minor: number | null; currency: string }
     userId: string
   },
 ): Promise<PushResult> {
-  const { requestId: id, variantId, quantity: delta, reason, note, userId } = input
+  const { requestId: id, variantId, quantity: delta, reason, note, unitCost, userId } = input
   if (!Number.isInteger(delta) || delta === 0) throw new InputError(text.input.quantity)
   checkReason(reason, delta)
   const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
-  await withShop(db, key, async (tx, { canAdjust }) => {
+  await withShop(db, key, async (tx, { canAdjust, currency }) => {
     if (!canAdjust) throw new InputError(text.adjust.unavailable)
-    await enqueue(tx, key, { id, variantId, delta, kind: 'adjustment', detail: { type: reason, note }, userId })
+    const detail: Adjustment = { type: reason, note }
+    if (delta > 0) {
+      const minor = unitCost ? unitCost.minor : await latestUnitCost(tx, key, variantId)
+      detail.inCostMinor = minor === null ? null : minor * delta
+      if (!Number.isSafeInteger(detail.inCostMinor ?? 0)) throw new InputError(text.input.price)
+      // The shop's can change while the store does not answer
+      detail.currency = unitCost?.currency ?? currency ?? undefined
+    }
+    await enqueue(tx, key, { id, variantId, delta, kind: 'adjustment', detail, userId })
     // A form sent again with other values: the first ones stand, so it must not look as if these were applied
     const [row] = await tx.select().from(outbox).where(ofRow(key, id))
+    const sent = row?.detail as Adjustment | undefined
     const same =
       row?.kind === 'adjustment' &&
       row.variantId === variantId &&
       row.delta === delta &&
-      (row.detail as { type?: string }).type === reason
+      sent?.type === reason &&
+      (!unitCost || delta < 0 || sent.inCostMinor === detail.inCostMinor)
     if (!same) throw new InputError(text.adjust.alreadySent)
   })
   return push(db, shop, id)
@@ -91,7 +107,7 @@ export async function resolveOverwrite(
       if ((await tx.$count(outbox, sending)) > 0) throw new InputError(text.review.restoring)
       await tx
         .update(movements)
-        .set({ resolution: 'kept' })
+        .set({ resolution: 'kept', resolvedBy: userId })
         .where(and(ours, eq(movements.id, movementId)))
       return null
     }
@@ -109,24 +125,4 @@ export async function resolveOverwrite(
     return undefined
   })
   return settled === undefined ? push(db, shop, movementId) : settled
-}
-
-/** Settles the review of a removed variant. Its units already left the ledger when it was removed */
-export async function settleRemoved(db: Db, key: ShopKey, movementId: string): Promise<void> {
-  const settled = await withShop(db, key, (tx) =>
-    tx
-      .update(movements)
-      .set({ resolution: 'written_off' })
-      .where(
-        and(
-          eq(movements.instance, key.instance),
-          eq(movements.shopId, key.shopId),
-          eq(movements.id, movementId),
-          eq(movements.review, 'variant_removed'),
-          or(isNull(movements.resolution), eq(movements.resolution, 'written_off')),
-        ),
-      )
-      .returning({ id: movements.id }),
-  )
-  if (settled.length === 0) throw new InputError(text.review.settled)
 }

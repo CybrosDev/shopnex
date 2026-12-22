@@ -1,10 +1,36 @@
 import { randomUUID } from 'node:crypto'
-import { Button, Card, Disclosure, Disclosures, Form, Inline, Select, Stat, Text, TextField } from '@shopnex/app/ui'
+import {
+  Button,
+  Card,
+  Disclosure,
+  Disclosures,
+  Form,
+  Inline,
+  Panel,
+  Select,
+  Stat,
+  Text,
+  TextField,
+} from '@shopnex/app/ui'
+import { moneyAmount } from '@shopnex/storefront-sdk/money'
 import { reasonsFor } from '../adjustments'
+import { type Layer, unitCostOf } from '../costing'
 import type { Movement } from '../ledger'
 import type { Purchase } from '../receiving'
+import type { costChanges } from '../schema'
 import { text } from '../text'
-import { Layout, LinkButton, NeedName, Table, formatDate, itemName, number, signed } from './layout'
+import {
+  CurrencyField,
+  Layout,
+  LinkButton,
+  NeedName,
+  Table,
+  formatDate,
+  itemName,
+  number,
+  price,
+  signed,
+} from './layout'
 import type { StockRow } from './stock'
 
 export type HistoryRow = Movement & {
@@ -15,7 +41,15 @@ export type HistoryRow = Movement & {
   purchase?: Purchase
 }
 
+export type CostChange = typeof costChanges.$inferSelect & { by?: string }
+
 const t = text.variant
+
+/** The most cost layers and cost changes on the page */
+export const SHOWN = 50
+
+const typed = (minor: number | null, currency: string) =>
+  minor === null ? null : moneyAmount({ amountMinor: minor, currencyCode: currency })
 
 /** When it happened, or why the store does not have it */
 function when({ liveAt, purchase }: HistoryRow, zone?: string): string {
@@ -38,7 +72,19 @@ function details({ type, order, by, note, purchase }: HistoryRow) {
   return [by, note].filter(Boolean).join(': ') || text.explained[type]
 }
 
-function AdjustForm({ item, named, canAdjust }: { item: StockRow; named: boolean; canAdjust: boolean }) {
+function AdjustForm({
+  item,
+  named,
+  canAdjust,
+  currency,
+  lastCostMinor,
+}: {
+  item: StockRow
+  named: boolean
+  canAdjust: boolean
+  currency: string | null
+  lastCostMinor: number | null
+}) {
   const impossible = !canAdjust
     ? text.adjust.unavailable
     : item.removedAt
@@ -52,6 +98,18 @@ function AdjustForm({ item, named, canAdjust }: { item: StockRow; named: boolean
       <input type="hidden" name="variantId" value={item.variantId} />
       <TextField label={text.adjust.quantity} name="quantity" help={text.adjust.quantityHelp} required />
       <Select label={text.adjust.reason} name="reason" options={reasonsFor(0)} />
+      {currency && (
+        <>
+          <CurrencyField currency={currency} />
+          <TextField
+            label={text.purchaseOrder.unitCostIn(currency)}
+            name="unitCost"
+            value={typed(lastCostMinor, currency)}
+            help={text.adjust.costHelp}
+            autocomplete="off"
+          />
+        </>
+      )}
       <TextField label={text.adjust.note} name="note" />
       <Inline>
         <Button>{text.adjust.submit}</Button>
@@ -60,10 +118,84 @@ function AdjustForm({ item, named, canAdjust }: { item: StockRow; named: boolean
   )
 }
 
+/** What units that came in together cost, with the form to enter or correct it */
+function LayerRow({
+  layer,
+  currency,
+  named,
+  zone,
+}: {
+  layer: Layer
+  currency: string | null
+  named: boolean
+  zone?: string
+}) {
+  const unitMinor = unitCostOf(layer)
+  const other = currency !== null && layer.currency !== null && layer.currency !== currency
+  const known = unitMinor !== null && !other
+  return (
+    <tr>
+      <th scope="row">
+        <span class="inv-date">{formatDate(layer.receivedAt, zone)}</span>
+        {currency && named && (
+          <>
+            <Inline>
+              <Button variant="plain" toggles={`layer-${layer.id}`}>
+                {known ? t.correctCost : t.enterCost}
+              </Button>
+            </Inline>
+            <Panel id={`layer-${layer.id}`}>
+              <Form action={`/api/layers/${layer.id}/cost`} reload>
+                <CurrencyField currency={currency} />
+                <TextField
+                  label={text.purchaseOrder.unitCostIn(currency)}
+                  name="unitCost"
+                  value={known ? typed(unitMinor, currency) : null}
+                  help={other ? t.leftOnly(layer.remaining) : t.alsoSold}
+                  autocomplete="off"
+                  required
+                />
+                <TextField
+                  label={unitMinor === null ? t.reasonOptional : t.reason}
+                  name="reason"
+                  required={unitMinor !== null}
+                />
+                <Inline>
+                  <Button variant="secondary">{t.saveCost}</Button>
+                </Inline>
+              </Form>
+            </Panel>
+          </>
+        )}
+      </th>
+      <td class="inv-num">{number(layer.quantity)}</td>
+      <td class="inv-num">{number(layer.remaining)}</td>
+      <td class="inv-num">
+        {known ? price(unitMinor, layer.currency ?? currency ?? 'USD') : text.costs.unknown}
+        {other && unitMinor !== null && (
+          <Text tone="subdued" size="small">
+            {t.before(price(unitMinor, layer.currency!))}
+          </Text>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+/** What a unit cost before or after a change */
+function costOf(minor: number | null, currency: string | null, quantity: number | null) {
+  const unitMinor = quantity === null ? null : unitCostOf({ quantity, totalMinor: minor })
+  return unitMinor === null || !currency ? text.costs.unknown : price(unitMinor, currency)
+}
+
 export function VariantPage({
   item,
   rows,
   waiting,
+  layers,
+  changes,
+  currency,
+  lastCostMinor,
   paged,
   older,
   named,
@@ -74,6 +206,12 @@ export function VariantPage({
   rows: HistoryRow[]
   /** Changes that the store has not answered yet */
   waiting: { delta: number; name: string }[]
+  layers: Layer[]
+  changes: CostChange[]
+  /** The shop's, null when it is not known yet */
+  currency: string | null
+  /** What a unit cost last */
+  lastCostMinor: number | null
   /** Not the newest page */
   paged: boolean
   /** The `seq` to go on from, when there are more */
@@ -101,7 +239,13 @@ export function VariantPage({
       </Card>
       <Disclosures>
         <Disclosure title={text.adjust.title}>
-          <AdjustForm item={item} named={named} canAdjust={canAdjust} />
+          <AdjustForm
+            item={item}
+            named={named}
+            canAdjust={canAdjust}
+            currency={currency}
+            lastCostMinor={lastCostMinor}
+          />
         </Disclosure>
       </Disclosures>
       <Card title={t.history}>
@@ -136,6 +280,52 @@ export function VariantPage({
           </Inline>
         )}
       </Card>
+      {layers.length > 0 && (
+        <Card title={t.costs} description={t.costsHelp}>
+          {!named && <NeedName />}
+          <Table
+            label={t.costs}
+            columns={[
+              { label: t.cameIn },
+              { label: t.received, number: true },
+              { label: t.left, number: true },
+              { label: t.unitCost, number: true },
+            ]}
+          >
+            {layers.map((layer) => (
+              <LayerRow layer={layer} currency={currency} named={named} zone={zone} />
+            ))}
+          </Table>
+          {layers.length === SHOWN && <Text tone="subdued">{t.firstLayers(SHOWN)}</Text>}
+        </Card>
+      )}
+      {changes.length > 0 && (
+        <Card title={t.changes}>
+          <Table
+            label={t.changes}
+            columns={[
+              { label: t.date },
+              { label: t.units, number: true },
+              { label: t.oldCost, number: true },
+              { label: t.newCost, number: true },
+              { label: t.changedBy },
+              { label: t.reason },
+            ]}
+          >
+            {changes.map((change) => (
+              <tr>
+                <td class="inv-date">{formatDate(change.at, zone)}</td>
+                <td class="inv-num">{change.quantity === null ? '' : number(change.quantity)}</td>
+                <td class="inv-num">{costOf(change.oldMinor, change.oldCurrency, change.quantity)}</td>
+                <td class="inv-num">{costOf(change.newMinor, change.currency, change.quantity)}</td>
+                <td>{change.by}</td>
+                <td>{change.reason}</td>
+              </tr>
+            ))}
+          </Table>
+          {changes.length === SHOWN && <Text tone="subdued">{t.lastChanges(SHOWN)}</Text>}
+        </Card>
+      )}
     </Layout>
   )
 }

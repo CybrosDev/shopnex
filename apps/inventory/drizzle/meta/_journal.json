@@ -29,6 +29,13 @@
       "when": 1797944817660,
       "tag": "0003_solid_mach_iv",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797945885097,
+      "tag": "0004_cold_vertigo",
+      "breakpoints": true
     }
   ]
 }

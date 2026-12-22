@@ -269,12 +269,12 @@ export async function reverseLine(
       return null
     }
     if (!canAdjust) throw conflict(text.adjust.unavailable)
-    const [layer] = await tx
+    const layers = await tx
       .select()
       .from(costLayers)
       .where(and(ofShop(costLayers, key), eq(costLayers.movementId, movementId)))
-    if (!costed || !layer) throw conflict(text.receiving.tryLater)
-    if (layer.remaining !== layer.quantity) throw conflict(text.receiving.sold)
+    if (!costed || layers.length === 0) throw conflict(text.receiving.tryLater)
+    if (layers.some((l) => l.remaining !== l.quantity)) throw conflict(text.receiving.sold)
     const row = { id: movementId, movementId, variantId, delta: -quantity, userId }
     await enqueue(tx, key, { ...row, kind: 'reversal', detail: {} })
     return movementId

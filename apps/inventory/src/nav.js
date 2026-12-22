@@ -46,8 +46,24 @@ document.addEventListener('click', async (event) => {
   return link.hasAttribute('data-download') ? download(link.href) : open(link.href)
 })
 
-// An action that made something answers the page to open. /shopnex/app.js passes the answer on
-document.addEventListener('shopnex:done', (event) => event.detail?.open && open(event.detail.open))
+// An action that made something answers the page to open, an import what was wrong with its rows. /shopnex/app.js passes the answer on
+document.addEventListener('shopnex:done', (event) => {
+  const { open: href, problems } = event.detail ?? {}
+  if (problems) document.querySelector('[data-problems]').textContent = problems.join('\n')
+  return href && open(href)
+})
+
+// A form is sent as JSON, without files: a chosen file is put in the form's text field. `data-file`: the most bytes
+document.addEventListener('change', async (event) => {
+  const input = event.target
+  const file = input instanceof HTMLInputElement && input.hasAttribute('data-file') && input.files[0]
+  if (!file) return
+  if (file.size > Number(input.dataset.file)) {
+    input.value = ''
+    return fail('fileTooLarge')
+  }
+  input.form.querySelector('textarea').value = await file.text()
+})
 
 document.addEventListener('submit', (event) => {
   const form = event.target

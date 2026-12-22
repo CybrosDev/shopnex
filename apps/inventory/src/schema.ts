@@ -142,6 +142,7 @@ export const movements = inventory.table(
     costed: boolean().notNull().default(false),
     review: text().$type<'possible_overwrite' | 'variant_removed'>(),
     resolution: text().$type<'restored' | 'kept' | 'carried' | 'written_off'>(),
+    resolvedBy: text('resolved_by'),
   },
   (t) => [
     unique('movements_source_key').on(t.instance, t.shopId, t.source),
@@ -165,7 +166,9 @@ export const costLayers = inventory.table(
     ...key,
     variantId: text('variant_id').notNull(),
     locationId: uuid('location_id').notNull(),
-    movementId: uuid('movement_id').notNull().unique(),
+    movementId: uuid('movement_id').notNull(),
+    // A movement whose units differ in cost has several layers. The first part goes first
+    part: integer().notNull().default(0),
     quantity: integer().notNull(),
     remaining: integer().notNull(),
     totalMinor: money('total_minor'),
@@ -177,7 +180,10 @@ export const costLayers = inventory.table(
     // The movement's: between layers of the same time, the first recorded goes first
     seq: bigint({ mode: 'number' }).notNull(),
   },
-  (t) => [index('cost_layers_variant_idx').on(t.instance, t.shopId, t.variantId, t.receivedAt, t.seq)],
+  (t) => [
+    index('cost_layers_variant_idx').on(t.instance, t.shopId, t.variantId, t.receivedAt, t.seq),
+    index('cost_layers_movement_idx').on(t.instance, t.shopId, t.movementId),
+  ],
 )
 
 // Which layers a movement took its units from. Without a layer: units that went before any stock had arrived for them
@@ -198,20 +204,28 @@ export const layerAllocations = inventory.table(
   ],
 )
 
-// Every change that staff made to what a layer cost
+// Every change that staff made to what a layer cost. The amounts are of `quantity` units, each in its own currency
 export const costChanges = inventory.table(
   'cost_changes',
   {
     id: uuid().primaryKey().defaultRandom(),
     ...key,
     layerId: uuid('layer_id').notNull(),
+    quantity: integer(),
     oldMinor: money('old_minor'),
+    oldCurrency: text('old_currency'),
     newMinor: money('new_minor'),
+    currency: text(),
+    // The removal of the variant that the cost was carried over from
+    fromMovementId: uuid('from_movement_id'),
     reason: text().notNull(),
     userId: text('user_id').notNull(),
     at: at('at').notNull().defaultNow(),
   },
-  (t) => [index('cost_changes_layer_idx').on(t.instance, t.shopId, t.layerId)],
+  (t) => [
+    index('cost_changes_layer_idx').on(t.instance, t.shopId, t.layerId),
+    index('cost_changes_from_idx').on(t.instance, t.shopId, t.fromMovementId),
+  ],
 )
 
 // A copy of the order, for margins. No customer data: no name, email, phone or address

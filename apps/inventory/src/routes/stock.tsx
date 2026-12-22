@@ -1,14 +1,16 @@
 // The list of products and variants, the history of one, and changing its stock.
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, gt, inArray, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { adjust, checkReason } from '../adjustments'
+import { currencyOf, lacksCost, latestUnitCost, reachedStore } from '../costing'
 import type { Db, ShopKey } from '../db'
 import { InputError, parseQuantity } from '../input'
 import { type Movement, history } from '../ledger'
+import { price } from '../pages/layout'
 import { StockPage } from '../pages/stock'
-import { VariantPage } from '../pages/variant'
+import { SHOWN, VariantPage } from '../pages/variant'
 import { purchasesOf } from '../receiving'
-import { orders, outbox, variants } from '../schema'
+import { costChanges, costLayers, orders, outbox, variants } from '../schema'
 import { text } from '../text'
 import {
   type Deps,
@@ -22,6 +24,7 @@ import {
   notFoundPage,
   pageOf,
   queryOf,
+  readCost,
   readForm,
   readNote,
   readShop,
@@ -52,6 +55,45 @@ async function ordersOf(db: Db, key: ShopKey, rows: Movement[]) {
     .where(and(eq(orders.instance, key.instance), eq(orders.shopId, key.shopId), inArray(orders.orderId, ids)))
   return new Map(found.map((o) => [o.id, o]))
 }
+
+/** The layers that have units left, or no cost yet, the oldest first */
+const openLayers = (db: Db, key: ShopKey, variantId: string, currency: string | null) =>
+  db
+    .select()
+    .from(costLayers)
+    .where(
+      and(
+        eq(costLayers.instance, key.instance),
+        eq(costLayers.shopId, key.shopId),
+        eq(costLayers.variantId, variantId),
+        or(gt(costLayers.remaining, 0), lacksCost(currency)),
+        reachedStore,
+      ),
+    )
+    .orderBy(asc(costLayers.receivedAt), asc(costLayers.seq), asc(costLayers.part))
+    .limit(SHOWN)
+
+const changesOf = (db: Db, key: ShopKey, variantId: string) =>
+  db
+    .select(getTableColumns(costChanges))
+    .from(costChanges)
+    .innerJoin(
+      costLayers,
+      and(
+        eq(costLayers.instance, key.instance),
+        eq(costLayers.shopId, key.shopId),
+        eq(costLayers.id, costChanges.layerId),
+      ),
+    )
+    .where(
+      and(
+        eq(costChanges.instance, key.instance),
+        eq(costChanges.shopId, key.shopId),
+        eq(costLayers.variantId, variantId),
+      ),
+    )
+    .orderBy(desc(costChanges.at))
+    .limit(SHOWN)
 
 export function stockRoutes({ shopnex, db }: Deps) {
   const app = new Hono()
@@ -88,7 +130,8 @@ export function stockRoutes({ shopnex, db }: Deps) {
     const rows = found.slice(0, PAGE)
     // A reversal is of the purchase that it corrects
     const purchaseOf = (m: Movement) => (m.type === 'purchase_reversed' ? m.correctsId : m.type === 'purchase' && m.id)
-    const [shop, names, byId, purchases, waiting] = await Promise.all([
+    const currency = await currencyOf(db, key)
+    const [shop, names, byId, purchases, waiting, layers, changes, lastCostMinor] = await Promise.all([
       readShop(db, key),
       staffNames(db, key),
       ordersOf(db, key, rows),
@@ -109,6 +152,9 @@ export function stockRoutes({ shopnex, db }: Deps) {
           ),
         )
         .orderBy(asc(outbox.createdAt)),
+      openLayers(db, key, item.variantId, currency),
+      changesOf(db, key, item.variantId),
+      latestUnitCost(db, key, item.variantId),
     ])
     return c.html(
       <VariantPage
@@ -123,6 +169,10 @@ export function stockRoutes({ shopnex, db }: Deps) {
           }
         })}
         waiting={waiting.map((c) => ({ delta: c.delta, name: changeName(c) }))}
+        layers={layers}
+        changes={changes.map((change) => ({ ...change, by: names.get(change.userId) }))}
+        currency={currency}
+        lastCostMinor={lastCostMinor}
         paged={before !== undefined}
         older={found.length > PAGE ? rows.at(-1)!.seq : undefined}
         named={names.has(userId)}
@@ -147,8 +197,13 @@ export function stockRoutes({ shopnex, db }: Deps) {
     if (!UUID.test(requestId)) throw new InputError(text.adjust.alreadySent)
     const { variantId } = item
     const note = readNote(form('note'))
+    const currency = await currencyOf(db, key)
+    // Without a currency the form has no field for it
+    const typed = quantity.value > 0 && currency ? { minor: readCost(form, currency), currency } : undefined
     const change = { requestId, variantId, quantity: quantity.value, reason, note, userId: session.userId }
-    return answer(c, await adjust(db, session, change))
+    const result = await adjust(db, session, { ...change, unitCost: typed })
+    const cost = typed && (typed.minor === null ? text.costs.unknown : price(typed.minor, typed.currency))
+    return answer(c, result, 'adjustment', cost)
   })
 
   return app

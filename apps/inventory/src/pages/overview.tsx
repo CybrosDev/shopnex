@@ -1,8 +1,9 @@
 import { Banner, Button, Card, Form, Inline, Select, Stack, Text, TextField } from '@shopnex/app/ui'
 import type { PropsWithChildren } from 'hono/jsx'
 import { reasonsFor } from '../adjustments'
+import type { Removed } from '../opening-costs'
 import { text } from '../text'
-import { type Item, ItemLink, Layout, LinkButton, NeedName, formatDate, signed } from './layout'
+import { type Item, ItemLink, Layout, LinkButton, NeedName, formatDate, itemName, price, signed } from './layout'
 
 type Change = {
   id: string
@@ -18,12 +19,15 @@ export type OverviewData = {
   drifts: { item: Item; difference: number; liveQuantity: number; since: Date }[]
   /** `change`: what the edit did to the stock */
   overwrites: { id: string; item: Item; change: number; at: Date; restoring: boolean }[]
-  removed: { id: string; item: Item; units: number; at: Date }[]
+  removed: (Removed & { id: string; item: Item; at: Date })[]
   waiting: Change[]
   refused: (Change & { why: string })[]
   /** Units of a receipt that the store does not have */
   refusedReceipts: (Change & { why: string })[]
 }
+
+/** The search for an item that gets the cost of a removed one. `id`: of the review */
+export type CarrySearch = { id: string; q: string; found: Item[]; more: boolean }
 
 const t = text.overview
 
@@ -57,13 +61,90 @@ function Section<T>({
   )
 }
 
+function RemovedReview({
+  removed: r,
+  carry,
+  currency,
+  named,
+  zone,
+}: {
+  removed: OverviewData['removed'][number]
+  carry: CarrySearch
+  currency: string | null
+  named: boolean
+  zone?: string
+}) {
+  const q = carry.id === r.id ? carry.q : ''
+  const found = q ? carry.found : []
+  return (
+    <>
+      <Text strong>
+        <ItemLink item={r.item} />
+      </Text>
+      <Text>
+        {[
+          t.removedUnits(r.units),
+          r.known > 0 && currency && t.removedCost(price(r.costMinor, currency)),
+          r.known < r.units && t.removedUnknown(r.units - r.known),
+          r.carried > 0 && t.removedCarried(r.carried),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </Text>
+      <Text tone="subdued" size="small">
+        {formatDate(r.at, zone)}
+      </Text>
+      {named && r.known > 0 && (
+        <form action="/" data-nav class="inv-search" role="search">
+          <input type="hidden" name="carry" value={r.id} />
+          <TextField label={t.carrySearch} name="q" value={q} />
+          <Button variant="secondary">{text.stock.find}</Button>
+        </form>
+      )}
+      {q && found.length === 0 && <Text tone="subdued">{text.stock.noMatch}</Text>}
+      {named &&
+        found.map((item) => (
+          <Inline justify="between">
+            <Text>{[itemName(item), item.sku].filter(Boolean).join(' · ')}</Text>
+            <Button
+              variant="secondary"
+              action={`/api/movements/${r.id}/carry/${encodeURIComponent(item.variantId)}`}
+              confirm={{ title: t.carryTitle(itemName(item)), message: t.carryHelp, label: t.carry }}
+              reload
+            >
+              {t.carry}
+            </Button>
+          </Inline>
+        ))}
+      {q && carry.more && <Text tone="subdued">{text.purchaseOrder.more}</Text>}
+      {named && (
+        <Inline>
+          <Button
+            variant="secondary"
+            action={`/api/movements/${r.id}/write-off`}
+            confirm={{ title: t.writeOffTitle, message: t.writeOffHelp, label: t.writeOff }}
+            reload
+          >
+            {t.writeOff}
+          </Button>
+        </Inline>
+      )}
+    </>
+  )
+}
+
 export function OverviewPage({
   data,
+  carry,
+  currency,
   named,
   canAdjust,
   zone,
 }: {
   data: OverviewData
+  carry: CarrySearch
+  /** The shop's */
+  currency: string | null
   named: boolean
   canAdjust: boolean
   zone?: string
@@ -145,24 +226,7 @@ export function OverviewPage({
         )}
       </Section>
       <Section title={t.removed} help={t.removedHelp} rows={removed}>
-        {(r) => (
-          <>
-            <Text strong>
-              <ItemLink item={r.item} />
-            </Text>
-            <Text>{t.removedUnits(r.units)}</Text>
-            <Text tone="subdued" size="small">
-              {formatDate(r.at, zone)}
-            </Text>
-            {named && (
-              <Inline>
-                <Button variant="secondary" action={`/api/movements/${r.id}/keep`} reload>
-                  {t.seen}
-                </Button>
-              </Inline>
-            )}
-          </>
-        )}
+        {(r) => <RemovedReview removed={r} carry={carry} currency={currency} named={named} zone={zone} />}
       </Section>
       <Section title={t.refusedReceipts} help={t.refusedReceiptsHelp} rows={refusedReceipts}>
         {refusedChange}

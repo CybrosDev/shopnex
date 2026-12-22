@@ -17,9 +17,7 @@ import {
   UUID,
   answer,
   findItems,
-  itemColumns,
   keyOf,
-  matches,
   notFound,
   notFoundPage,
   pageOf,
@@ -28,6 +26,7 @@ import {
   readNote,
   readShop,
   requireName,
+  searchItems,
   staffNames,
   zoneOf,
 } from './shared'
@@ -61,28 +60,15 @@ const linesOf = (db: Db, key: ShopKey, order: PurchaseOrder) =>
 
 /** Items to add to an order, each with what it cost last. One more than is shown, to know whether there are more */
 async function search(db: Db, key: ShopKey, order: PurchaseOrder, q: string): Promise<Found[]> {
-  const columns = itemColumns(db)
-  const rows = await db
-    .select(columns)
-    .from(variants)
-    .where(
-      and(
-        eq(variants.instance, key.instance),
-        eq(variants.shopId, key.shopId),
-        isNull(variants.removedAt),
-        matches(columns, q),
-      ),
-    )
-    .orderBy(asc(columns.product), asc(columns.variant), asc(variants.variantId))
-    .limit(FOUND + 1)
+  const rows = await searchItems(db, key, q, FOUND + 1)
   // Costs are in the shop's currency, which may have changed since the order was made
   const sameCurrency = (await readShop(db, key))?.currency === order.currency
-  return db.transaction(async (tx) => {
-    const found: Found[] = []
-    for (const row of rows)
-      found.push({ ...row, lastCostMinor: sameCurrency ? await latestUnitCost(tx, key, row.variantId) : null })
-    return found
-  })
+  return Promise.all(
+    rows.map(async (row) => ({
+      ...row,
+      lastCostMinor: sameCurrency ? await latestUnitCost(db, key, row.variantId) : null,
+    })),
+  )
 }
 
 export function purchaseOrderRoutes({ shopnex, db }: Deps) {

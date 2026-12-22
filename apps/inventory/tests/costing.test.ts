@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, before, beforeEach, test } from 'node:test'
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import { WAIT_MS, costAll, costVariant, latestUnitCost, setLayerCost, splitCost } from '../src/costing'
 import { type ShopKey, type Tx, withShop } from '../src/db'
 import { type NewMovement, balance, post, postEvent, postReading } from '../src/ledger'
@@ -207,7 +207,7 @@ test('unknown cost stays unknown until it is entered, then sales get it', async 
   assert.deepEqual(await taken(sale), [[4, null]])
   assert.deepEqual(await layers(), [[6, null]])
   const [id] = await layerIds()
-  await inShop((tx) => setLayerCost(tx, key, id!, 1000, by))
+  await inShop((tx) => setLayerCost(tx, key, id!, 100, by))
   assert.equal(await costOf(sale), 400)
   assert.deepEqual(await layers(), [[6, 600]])
 })
@@ -216,7 +216,7 @@ test('a corrected cost changes past sales and is logged', async () => {
   await buy(10, 1000)
   const sale = await sell(4)
   const [id] = await layerIds()
-  await inShop((tx) => setLayerCost(tx, key, id!, 1500, by))
+  await inShop((tx) => setLayerCost(tx, key, id!, 150, by))
   assert.equal(await costOf(sale), 600)
   assert.deepEqual(await layers(), [[6, 900]])
   const [change, ...more] = await database.db.select().from(costChanges)
@@ -235,7 +235,7 @@ const late = (quantity: number, at: Date, type: NewMovement['type'] = 'sale', or
 test('a late event before the opening keeps the opening’s unit cost', async () => {
   await reading(8, t(10), 'opening')
   const [id] = await layerIds()
-  await inShop((tx) => setLayerCost(tx, key, id!, 800, by))
+  await inShop((tx) => setLayerCost(tx, key, id!, 100, by))
   const sale = await late(-2, t(5))
   assert.equal(await costOf(sale), 200)
   assert.deepEqual(await layers(), [[8, 800]])
@@ -309,7 +309,7 @@ test('opposite corrections of one reading cancel out', async () => {
 test('an opening corrected to nothing and back has its cost again', async () => {
   await reading(5, t(10), 'opening')
   const [id] = await layerIds()
-  await inShop((tx) => setLayerCost(tx, key, id!, 500, by))
+  await inShop((tx) => setLayerCost(tx, key, id!, 100, by))
   await late(5, t(5), 'found')
   await late(-5, t(6))
   assert.deepEqual(await layers(), [
@@ -381,11 +381,9 @@ test('movements recorded by part 1 are costed on start, in order', async () => {
 test('a variant that cannot be costed does not keep the others from it', async () => {
   const [broken] = await uncosted('v0', 5)
   await uncosted(variantId, 10)
-  // Its layer is there already, so adding it fails
-  const { id: movementId, locationId, seq } = broken!
-  await database.db
-    .insert(costLayers)
-    .values({ ...key, variantId: 'v0', locationId, movementId, quantity: 5, remaining: 5, receivedAt: t(0), seq })
+  // Its layers are refused
+  assert.equal(broken!.costed, false)
+  await database.db.execute(sql`alter table ${costLayers} add constraint no_v0 check (variant_id <> 'v0')`)
   await costAll(database.db)
   assert.deepEqual(await layers(), [[10, null]])
   assert.equal(failures()[0], 'v0')
@@ -396,7 +394,7 @@ test('a variant that cannot be costed does not keep the others from it', async (
   assert.deepEqual(await taken(sale), [])
   await inShop((tx) => linkOrders(tx, key, ['v0']))
   assert.equal(failures().length, 4)
-  await database.db.delete(costLayers).where(eq(costLayers.movementId, movementId))
+  await database.db.execute(sql`alter table ${costLayers} drop constraint no_v0`)
   await costAll(database.db)
   assert.deepEqual(await taken(sale), [[2, null]])
 })

@@ -1,6 +1,7 @@
 import { raw } from 'hono/html'
 import type { PropsWithChildren } from 'hono/jsx'
 import { Banner, Inline, Page, Text } from '@shopnex/app/ui'
+import { formatMoney } from '@shopnex/storefront-sdk/money'
 import { text } from '../text'
 
 // The tab of a later part (reports) is added here when its page exists
@@ -58,6 +59,7 @@ export function Layout({
         data-nav-texts
         data-download-failed={text.nav.downloadFailed}
         data-move-failed={text.nav.moveFailed}
+        data-file-too-large={text.costs.tooLarge}
       />
       {raw('<script type="module" src="/nav.js"></script>')}
     </Page>
@@ -117,6 +119,11 @@ export const NeedName = () => (
   </Banner>
 )
 
+/** With costs that are typed: they are refused when the shop has another currency by the time they are sent */
+export const CurrencyField = ({ currency }: { currency: string }) => (
+  <input type="hidden" name="currency" value={currency} />
+)
+
 export type Item = { variantId: string; product: string | null; variant: string | null; sku: string | null }
 
 /** "Blue T-shirt / M". The store calls the only variant of a product "Default Title" */
@@ -129,6 +136,7 @@ export const ItemLink = ({ item }: { item: Item }) => (
   </a>
 )
 
+export const price = (amountMinor: number, currencyCode: string): string => formatMoney({ amountMinor, currencyCode })
 export const number = (n: number): string => n.toLocaleString('en-US')
 export const signed = (n: number): string => `${n > 0 ? '+' : ''}${number(n)}`
 

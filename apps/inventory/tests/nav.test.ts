@@ -27,6 +27,7 @@ function load(opts: { token?: () => Promise<string> } = {}) {
     action = ''
     fields: [string, string][] = []
   }
+  class HTMLInputElement extends Element {}
   class FormData {
     constructor(private form: HTMLFormElement) {}
     [Symbol.iterator]() {
@@ -55,12 +56,13 @@ function load(opts: { token?: () => Promise<string> } = {}) {
     window,
     Element,
     HTMLFormElement,
+    HTMLInputElement,
     FormData,
     URL,
     URLSearchParams,
     setTimeout,
   })
-  return { handlers, calls, Element, HTMLFormElement }
+  return { handlers, calls, Element, HTMLFormElement, HTMLInputElement }
 }
 
 const params = (url: string) => Object.fromEntries(new URL(url).searchParams)
@@ -125,4 +127,17 @@ test('an action that answers a page to open moves to it', async () => {
   assert.deepEqual(calls.replaced, [])
   await handlers['shopnex:done']!({ detail: { open: '/purchase-orders/1' } })
   assert.equal(new URL(calls.replaced[0]!).pathname, '/purchase-orders/1')
+})
+
+test('a chosen file goes into the text field, unless it is too large', async () => {
+  const { handlers, calls, HTMLInputElement } = load()
+  const textarea = { value: '' }
+  const input = new HTMLInputElement({ 'data-file': '10' })
+  Object.assign(input, { dataset: { file: '10' }, value: 'x', form: { querySelector: () => textarea } })
+  const choose = (size: number) =>
+    handlers.change!({ target: Object.assign(input, { files: [{ size, text: async () => 'SKU,Cost' }] }) })
+  await choose(11)
+  assert.deepEqual([textarea.value, calls.toasts.length], ['', 1])
+  await choose(10)
+  assert.equal(textarea.value, 'SKU,Cost')
 })

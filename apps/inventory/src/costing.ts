@@ -4,16 +4,20 @@
 // is the sum of its costed movements, and the parts of a layer with a cost add up to that cost.
 // Call the functions with a `tx` inside `withShop`. `ledger.post` costs each movement as it is recorded. A failure there
 // must not undo the recording: the movement stays uncosted, and `costAll` tries again.
+import { randomUUID } from 'node:crypto'
 import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
+import { InputError } from './input'
 import { log } from './log'
-import { costChanges, costLayers, layerAllocations, movements, shops } from './schema'
+import { costChanges, costLayers, layerAllocations, movements, outbox, receiptLines, shops } from './schema'
+import { text } from './text'
 
 /** How long a return waits for the order it belongs to, by the app's clock. Later, its cost is unknown */
 export const WAIT_MS = 10 * 60_000
 
 type Movement = typeof movements.$inferSelect
-type Layer = typeof costLayers.$inferSelect
+export type Layer = typeof costLayers.$inferSelect
+type InShop = { tx: Tx; key: ShopKey }
 type Of = { tx: Tx; key: ShopKey; variantId: string; currency: string | null }
 
 const ofShop = (
@@ -171,10 +175,8 @@ async function costMovement(of: Of, m: Movement): Promise<void> {
       units,
     )
   } else if (m.type === 'correction' && m.correctsId) units = await correct(of, m, m.correctsId)
-  else if (m.type === 'purchase_reversed' && m.correctsId) {
-    const [layer] = await layersOf(of, [m.correctsId])
-    if (layer) units = await takeBack(of, m.id, layer, units)
-  }
+  else if (m.type === 'purchase_reversed' && m.correctsId)
+    units = await takeBack(of, m.id, await layersOf(of, [m.correctsId]), units)
   if (units === 0) return
   if (m.quantity > 0) await addLayer(of, m, units)
   else await take(of, m.id, units)
@@ -200,17 +202,21 @@ async function correct(of: Of, m: Movement, readingId: string): Promise<number> 
   let units = Math.abs(m.quantity)
   if (m.quantity > 0) {
     units = await giveBack(of, ids, units)
+    // Of several, the last: its cost is the one entered last, or still unknown
     const [layer] = reading && reading.quantity > 0 ? await layersOf(of, [readingId]) : []
     if (!layer || units === 0) return units
     await resize(of, layer, units)
     return 0
   }
   // The last correction first, the reading itself last
-  for (const layer of await layersOf(of, ids)) {
+  const layers = await layersOf(of, ids)
+  for (const layer of layers) {
     const quantity = Math.min(units, layer.remaining)
     if (quantity === 0) continue
-    // A layer without units would lose its unit cost: the correction takes them instead
-    if (quantity === layer.quantity && layer.totalMinor !== null) await allocate(of, m.id, layer, quantity)
+    // A layer without units would lose its unit cost, and of several layers nobody would know which to give units back to:
+    // the correction takes them instead
+    const several = layers.some((l) => l.movementId === layer.movementId && l.id !== layer.id)
+    if (several || (quantity === layer.quantity && layer.totalMinor !== null)) await allocate(of, m.id, layer, quantity)
     else await resize(of, layer, -quantity)
     units -= quantity
   }
@@ -241,10 +247,10 @@ const layersOf = ({ tx, key }: Of, movementIds: string[]): Promise<Layer[]> =>
     .select()
     .from(costLayers)
     .where(and(ofShop(costLayers, key), inArray(costLayers.movementId, movementIds)))
-    .orderBy(desc(costLayers.seq))
+    .orderBy(desc(costLayers.seq), desc(costLayers.part))
 
 /** Stores a layer, and divides its cost again over its allocations and what is left */
-async function save({ tx, key }: Pick<Of, 'tx' | 'key'>, layer: Layer): Promise<void> {
+export async function saveLayer({ tx, key }: InShop, layer: Layer): Promise<void> {
   const { id, quantity, remaining, totalMinor, currency } = layer
   const taken = await tx
     .select({ id: layerAllocations.id, quantity: layerAllocations.quantity, costMinor: layerAllocations.costMinor })
@@ -271,9 +277,11 @@ async function allocate(of: Of, movementId: string, layer: Layer, units: number)
   const quantity = Math.min(units, layer.remaining)
   if (quantity === 0) return units
   await of.tx.insert(layerAllocations).values({ ...of.key, movementId, layerId: layer.id, quantity })
-  await save(of, { ...layer, remaining: layer.remaining - quantity })
+  await saveLayer(of, { ...layer, remaining: layer.remaining - quantity })
   return units - quantity
 }
+
+export const oldestFirst = [asc(costLayers.receivedAt), asc(costLayers.seq), asc(costLayers.part)]
 
 /** Gives a movement units of the oldest layers that have some. Returns how many are still needed */
 async function takeOldest(of: Of, movementId: string, units: number): Promise<number> {
@@ -281,7 +289,7 @@ async function takeOldest(of: Of, movementId: string, units: number): Promise<nu
     .select()
     .from(costLayers)
     .where(and(ofShop(costLayers, of.key), eq(costLayers.variantId, of.variantId), gt(costLayers.remaining, 0)))
-    .orderBy(asc(costLayers.receivedAt), asc(costLayers.seq))
+    .orderBy(...oldestFirst)
   let needed = units
   for (const layer of layers) {
     if (needed === 0) break
@@ -300,28 +308,36 @@ async function take(of: Of, movementId: string, units: number): Promise<void> {
  * Takes the units of a purchase out again. Those sold from it meanwhile must have been other units, as these all went back:
  * who took them takes from the other stock instead. So the reversal costs what the purchase did. Returns as `allocate`.
  */
-async function takeBack(of: Of, movementId: string, layer: Layer, units: number): Promise<number> {
-  const taken = await of.tx
-    .select()
-    .from(layerAllocations)
-    .where(and(ofShop(layerAllocations, of.key), eq(layerAllocations.layerId, layer.id)))
-    .orderBy(desc(layerAllocations.seq))
-  let { remaining } = layer
+async function takeBack(of: Of, movementId: string, layers: Layer[], units: number): Promise<number> {
+  let needed = units
   const moved: { movementId: string; quantity: number }[] = []
-  for (const allocation of taken) {
-    const quantity = Math.min(units - remaining, allocation.quantity)
-    if (quantity <= 0) break
-    await lower(of, allocation, quantity)
-    remaining += quantity
-    moved.unshift({ movementId: allocation.movementId, quantity })
+  for (const layer of layers) {
+    const taken = await of.tx
+      .select()
+      .from(layerAllocations)
+      .where(and(ofShop(layerAllocations, of.key), eq(layerAllocations.layerId, layer.id)))
+      .orderBy(desc(layerAllocations.seq))
+    let { remaining } = layer
+    for (const allocation of taken) {
+      const quantity = Math.min(needed - remaining, allocation.quantity)
+      if (quantity <= 0) break
+      await lower(of, allocation, quantity)
+      remaining += quantity
+      moved.unshift({ movementId: allocation.movementId, quantity })
+    }
+    needed = await allocate(of, movementId, { ...layer, remaining }, needed)
   }
-  const needed = await allocate(of, movementId, { ...layer, remaining }, units)
+  // Not before all its layers are empty: they must not take units of the same purchase again
   for (const m of moved) await take(of, m.movementId, m.quantity)
   return needed
 }
 
 /** Lowers an allocation, or deletes it when nothing is left of it */
-async function lower({ tx, key }: Of, { id, quantity }: { id: string; quantity: number }, by: number): Promise<void> {
+async function lower(
+  { tx, key }: InShop,
+  { id, quantity }: { id: string; quantity: number },
+  by: number,
+): Promise<void> {
   const row = and(ofShop(layerAllocations, key), eq(layerAllocations.id, id))
   if (by === quantity) await tx.delete(layerAllocations).where(row)
   else
@@ -370,7 +386,7 @@ async function giveBack(of: Of, movementIds: string[], units: number): Promise<n
       .select()
       .from(costLayers)
       .where(and(ofShop(costLayers, key), eq(costLayers.id, allocation.layerId)))
-    await save(of, { ...layer!, remaining: layer!.remaining + quantity })
+    await saveLayer(of, { ...layer!, remaining: layer!.remaining + quantity })
   }
   return left
 }
@@ -382,20 +398,169 @@ async function resize(of: Of, layer: Layer, change: number): Promise<void> {
     layer.totalMinor === null || layer.quantity === 0
       ? null
       : Math.round((layer.totalMinor * quantity) / layer.quantity)
-  await save(of, { ...layer, quantity, remaining: layer.remaining + change, totalMinor })
+  await saveLayer(of, { ...layer, quantity, remaining: layer.remaining + change, totalMinor })
 }
 
-async function currencyOf(tx: Tx, key: ShopKey): Promise<string | null> {
+export async function currencyOf(tx: Db | Tx, key: ShopKey): Promise<string | null> {
   const [shop] = await tx.select({ currency: shops.currency }).from(shops).where(ofShop(shops, key))
   return shop?.currency ?? null
 }
 
-/** Enters or corrects what a layer cost, in the shop's currency. What was sold from it changes too. Null: unknown */
+/** Made while the shop had another currency than now */
+const isForeign = (layer: Layer, currency: string | null): boolean =>
+  currency !== null && layer.currency !== null && layer.currency !== currency
+
+const foreign = (currency: string | null): SQL =>
+  currency === null ? sql`false` : sql`coalesce(${costLayers.currency} <> ${currency}, false)`
+
+/**
+ * The layers whose cost is to be entered: it is unknown, or units are left with a cost in another currency than the shop's.
+ * Of the latter only the units left count: those sold keep the cost they had.
+ */
+export const lacksCost = (currency: string | null): SQL =>
+  sql`case when ${foreign(currency)} then ${costLayers.remaining} > 0
+    else ${costLayers.totalMinor} is null and ${costLayers.quantity} > 0 end`
+
+/** How many units of a layer that `lacksCost` need one */
+export const unitsToCost = (currency: string | null): SQL =>
+  sql`case when ${foreign(currency)} then ${costLayers.remaining} else ${costLayers.quantity} end`
+
+/** Not a layer of a receipt line that the store refused, whose units it does not have (`readLines` in receiving.ts) */
+export const reachedStore: SQL = sql`not exists (
+  select 1 from ${receiptLines} r
+    join ${outbox} o on o.instance = r.instance and o.shop_id = r.shop_id and o.id = r.id
+    join ${movements} m on m.instance = r.instance and m.shop_id = r.shop_id and m.id = r.movement_id
+  where r.instance = ${costLayers.instance} and r.shop_id = ${costLayers.shopId}
+    and r.movement_id = ${costLayers.movementId} and o.status = 'refused' and m.live_at is null)`
+
+/** Moves the later parts of the movements of these layers up, so that one more fits after each layer */
+const makeRoom = (tx: Tx, key: ShopKey, layerIds: string[]) =>
+  tx.execute(sql`
+    with later as materialized (
+      select id, movement_id, part from ${costLayers}
+      where instance = ${key.instance} and shop_id = ${key.shopId} and part > 0
+    ), room as (
+      select later.id, count(*) as parts
+      from json_to_recordset(${JSON.stringify(layerIds.map((id) => ({ id })))}::json) as v(id uuid)
+        join ${costLayers} s on s.id = v.id and s.instance = ${key.instance} and s.shop_id = ${key.shopId}
+        join later on later.movement_id = s.movement_id and later.part > s.part
+      group by later.id
+    )
+    update ${costLayers} l set part = l.part + room.parts from room
+    where l.id = room.id and l.instance = ${key.instance} and l.shop_id = ${key.shopId}`)
+
+/**
+ * Gives the units left of layers in another currency a layer of their own, as the sold ones keep their cost and currency.
+ * Returns for each layer the one that now has the units to cost: itself when nothing had to be split.
+ */
+export async function leaveSold({ tx, key }: InShop, layers: Layer[], currency: string | null): Promise<Layer[]> {
+  const next = new Map(
+    layers.filter((l) => isForeign(l, currency) && l.remaining < l.quantity).map((l) => [l.id, randomUUID()]),
+  )
+  if (next.size === 0) return layers
+  await makeRoom(tx, key, [...next.keys()])
+  const rows = sql`json_to_recordset(${JSON.stringify([...next].map(([id, to]) => ({ id, to_id: to })))}::json) as v(id uuid, to_id uuid)`
+  const ours = sql`l.id = v.id and l.instance = ${key.instance} and l.shop_id = ${key.shopId}`
+  await tx.execute(sql`
+    insert into ${costLayers} (id, instance, shop_id, variant_id, location_id, movement_id, part, quantity, remaining,
+      total_minor, remaining_minor, currency, received_at, seq)
+    select v.to_id, l.instance, l.shop_id, l.variant_id, l.location_id, l.movement_id, l.part + 1, l.remaining, l.remaining,
+      l.remaining_minor, l.remaining_minor, l.currency, l.received_at, l.seq
+    from ${costLayers} l join ${rows} on ${ours}`)
+  // An unknown cost stays null
+  await tx.execute(sql`
+    update ${costLayers} l set quantity = l.quantity - l.remaining, remaining = 0,
+      total_minor = l.total_minor - l.remaining_minor, remaining_minor = l.remaining_minor * 0
+    from ${rows} where ${ours}`)
+  return layers.map((l) => {
+    const id = next.get(l.id)
+    return id ? { ...l, id, quantity: l.remaining, totalMinor: l.remainingMinor } : l
+  })
+}
+
+/** Leaves a layer its first units and gives the others, sold or not, a layer right after it. Returns the first */
+export async function splitLayer(of: InShop, layer: Layer, units: number): Promise<Layer> {
+  const { tx, key } = of
+  const id = randomUUID()
+  await makeRoom(tx, key, [layer.id])
+  const totals = layer.totalMinor === null ? null : splitCost(layer.totalMinor, [units, layer.quantity - units])
+  const taken = await tx
+    .select()
+    .from(layerAllocations)
+    .where(and(ofShop(layerAllocations, key), eq(layerAllocations.layerId, layer.id)))
+    .orderBy(asc(layerAllocations.seq))
+  let room = units
+  for (const { id: allocationId, movementId, quantity } of taken) {
+    const stays = Math.min(room, quantity)
+    room -= stays
+    if (stays === quantity) continue
+    if (stays > 0) {
+      await lower(of, { id: allocationId, quantity }, quantity - stays)
+      await tx.insert(layerAllocations).values({ ...key, movementId, layerId: id, quantity: quantity - stays })
+    } else
+      await tx
+        .update(layerAllocations)
+        .set({ layerId: id })
+        .where(and(ofShop(layerAllocations, key), eq(layerAllocations.id, allocationId)))
+  }
+  const first = { ...layer, quantity: units, remaining: room, totalMinor: totals && totals[0]! }
+  const rest = {
+    ...layer,
+    id,
+    part: layer.part + 1,
+    quantity: layer.quantity - units,
+    remaining: layer.remaining - room,
+    totalMinor: totals && totals[1]!,
+  }
+  await tx.insert(costLayers).values(rest)
+  await saveLayer(of, first)
+  await saveLayer(of, rest)
+  return first
+}
+
+/**
+ * Enters what a unit of each of these layers cost, in the shop's currency, and logs it. What was sold from them changes too,
+ * unless it was sold in another currency. A few queries, however many layers. Each must have units to cost.
+ */
+export async function priceLayers(
+  tx: Tx,
+  key: ShopKey,
+  costs: { layer: Layer; unitMinor: number }[],
+  by: { userId: string; reason: string },
+): Promise<void> {
+  if (costs.length === 0) return
+  if (costs.some((c) => !Number.isSafeInteger(c.unitMinor * c.layer.quantity))) throw new InputError(text.input.price)
+  const currency = await currencyOf(tx, key)
+  const layers = await leaveSold(
+    { tx, key },
+    costs.map((c) => c.layer),
+    currency,
+  )
+  const values = JSON.stringify(costs.map((c, i) => ({ id: layers[i]!.id, unit: c.unitMinor })))
+  const rows = sql`json_to_recordset(${values}::json) as v(id uuid, unit bigint)`
+  const ours = sql`l.id = v.id and l.instance = ${key.instance} and l.shop_id = ${key.shopId}`
+  await tx.execute(sql`
+    insert into ${costChanges} (instance, shop_id, layer_id, quantity, old_minor, old_currency, new_minor, currency,
+      reason, user_id)
+    select l.instance, l.shop_id, l.id, l.quantity, l.total_minor, l.currency, v.unit * l.quantity,
+      coalesce(${currency}::text, l.currency), ${by.reason}::text, ${by.userId}::text
+    from ${costLayers} l join ${rows} on ${ours}`)
+  // The total is a multiple of the unit cost, so the parts need no rounding
+  await tx.execute(sql`
+    update ${layerAllocations} a set cost_minor = v.unit * a.quantity from ${rows}
+    where a.layer_id = v.id and a.instance = ${key.instance} and a.shop_id = ${key.shopId}`)
+  await tx.execute(sql`
+    update ${costLayers} l set total_minor = v.unit * l.quantity, remaining_minor = v.unit * l.remaining,
+      currency = coalesce(${currency}::text, l.currency)
+    from ${rows} where ${ours}`)
+}
+
+/** Enters or corrects what a unit of one layer cost. See `priceLayers`. Throws an InputError when it has no units to cost */
 export async function setLayerCost(
   tx: Tx,
   key: ShopKey,
   layerId: string,
-  totalMinor: number | null,
+  unitMinor: number,
   by: { userId: string; reason: string },
 ): Promise<void> {
   const [layer] = await tx
@@ -403,14 +568,19 @@ export async function setLayerCost(
     .from(costLayers)
     .where(and(ofShop(costLayers, key), eq(costLayers.id, layerId)))
   if (!layer) throw new Error('No such cost layer')
-  const currency = await currencyOf(tx, key)
-  if (layer.totalMinor === totalMinor && layer.currency === currency) return
-  await tx.insert(costChanges).values({ ...key, ...by, layerId, oldMinor: layer.totalMinor, newMinor: totalMinor })
-  await save({ tx, key }, { ...layer, totalMinor, currency })
+  const other = isForeign(layer, await currencyOf(tx, key))
+  if (layer.quantity === 0 || (other && layer.remaining === 0)) throw new InputError(text.costs.noUnits)
+  // Sent as it was shown, rounded: its exact total stays
+  if (!other && unitCostOf(layer) === unitMinor) return
+  await priceLayers(tx, key, [{ layer, unitMinor }], by)
 }
 
+/** What a unit cost, rounded. Null when unknown */
+export const unitCostOf = ({ quantity, totalMinor }: { quantity: number; totalMinor: number | null }) =>
+  totalMinor === null || quantity === 0 ? null : Math.round(totalMinor / quantity)
+
 /** What a unit cost in the newest layer with a cost in the shop's currency */
-export async function latestUnitCost(tx: Tx, key: ShopKey, variantId: string): Promise<number | null> {
+export async function latestUnitCost(tx: Db | Tx, key: ShopKey, variantId: string): Promise<number | null> {
   const [layer] = await tx
     .select({ quantity: costLayers.quantity, totalMinor: costLayers.totalMinor })
     .from(costLayers)
@@ -423,9 +593,9 @@ export async function latestUnitCost(tx: Tx, key: ShopKey, variantId: string): P
         sql`${costLayers.currency} is not distinct from ${await currencyOf(tx, key)}`,
       ),
     )
-    .orderBy(desc(costLayers.receivedAt), desc(costLayers.seq))
+    .orderBy(desc(costLayers.receivedAt), desc(costLayers.seq), desc(costLayers.part))
     .limit(1)
-  return layer ? Math.round(layer.totalMinor! / layer.quantity) : null
+  return layer ? unitCostOf(layer) : null
 }
 
 /**

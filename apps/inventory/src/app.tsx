@@ -8,10 +8,17 @@
 //   GET  /purchase-orders/:id/receive   The form for what arrived
 //   GET  /suppliers                     Who the shop buys from
 //   GET  /settings                      The person's name, the last stock check
+//   GET  /costs                         Stock without a cost: by hand and by CSV
+//   GET  /costs/template.csv            The same as a file to fill in
 //   POST /api/adjust                    Change the stock of a variant
 //   POST /api/drifts/:variantId/accept  Say what a difference with the store was
 //   POST /api/movements/:id/restore     Undo an edit that may have undone other changes
-//   POST /api/movements/:id/keep        Leave such an edit, or mark a removed variant as seen
+//   POST /api/movements/:id/keep        Leave such an edit
+//   POST /api/movements/:id/carry/:variantId  Give the cost of a removed variant to another one
+//   POST /api/movements/:id/write-off   Leave it as a loss
+//   POST /api/costs                     Enter unit costs by variant
+//   POST /api/costs/import              Enter unit costs by SKU, from a CSV
+//   POST /api/layers/:id/cost           Enter or correct what units that came in together cost
 //   POST /api/suppliers                 Add or change a supplier
 //   POST /api/suppliers/:id/archive     No longer offer it
 //   POST /api/purchase-orders           Make a purchase order. Answers the page to open
@@ -32,6 +39,7 @@ import { receive } from './inbox'
 import { InputError } from './input'
 import { log } from './log'
 import { PurchasingError } from './purchasing'
+import { costRoutes } from './routes/costs'
 import { overviewRoutes } from './routes/overview'
 import { purchaseOrderRoutes } from './routes/purchase-orders'
 import { settingsRoutes } from './routes/settings'
@@ -59,6 +67,7 @@ export function buildApp(
   app.route('/', purchaseOrderRoutes(deps))
   app.route('/', supplierRoutes(deps))
   app.route('/', settingsRoutes(deps))
+  app.route('/', costRoutes(deps))
 
   app.post('/shopnex/webhook', async (c) => {
     const { event, shop } = await shopnex.verifyWebhook(c)

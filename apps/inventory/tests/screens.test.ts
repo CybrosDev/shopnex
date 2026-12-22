@@ -152,7 +152,8 @@ test('what belongs to another shop, or to none, answers 404', async () => {
   assert.equal((await s.post('/api/adjust', adjustment())).status, 404)
   assert.equal((await s.post(`/api/drifts/${V}/accept`, { difference: '-10', reason: 'lost' })).status, 404)
   for (const id of [removed, randomUUID(), 'nope'])
-    for (const action of ['restore', 'keep']) assert.equal((await s.post(`/api/movements/${id}/${action}`)).status, 404)
+    for (const action of ['restore', 'keep', `carry/${V}`, 'write-off'])
+      assert.equal((await s.post(`/api/movements/${id}/${action}`)).status, 404)
   assert.equal((await database.db.select().from(drifts)).length, 1)
 })
 
@@ -168,11 +169,11 @@ test('a refused change says what to do, and one without an answer is no error', 
   assert.ok(html.includes(text.refused.INSUFFICIENT_STOCK))
 })
 
-test('a removed variant is marked as seen, and the ledger stays as it is', async () => {
+test('a removed variant is written off, and the ledger stays as it is', async () => {
   const s = await open()
   const id = await s.remove()
   assert.ok((await s.page('/')).html.includes(text.overview.removedUnits(10)))
-  assert.equal((await s.post(`/api/movements/${id}/keep`)).status, 200)
+  assert.equal((await s.post(`/api/movements/${id}/write-off`)).status, 200)
   const [movement] = await database.db.select().from(movements).where(eq(movements.id, id))
   assert.equal(movement!.resolution, 'written_off')
   assert.equal(await s.ledger(), 0)

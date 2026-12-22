@@ -8,6 +8,8 @@ What it does:
 - It follows the store's orders and product changes, and checks now and then that its count matches the store's.
 - On an item's page you see its history, and you can add or take away units with a reason. The change goes to the store first.
 - Anything that does not add up (for example a stock edit made in the store) is listed for review.
+- It keeps what the stock cost, first in, first out. Settings, Opening costs takes the cost of stock you already had, by hand or
+  as CSV. A cost can be corrected on the item's page.
 - It stores no customer data: no names, emails, phones or addresses.
 
 **Run exactly one copy.** Its queue and timers are in memory, so two copies would repeat each other's work. A deploy must

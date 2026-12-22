@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, isNull, lte } from 'drizzle-orm'
 import type { ShopContext } from '@shopnex/app'
+import type { Adjustment } from './adjustments'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { applyAdjusted, reviewReadings } from './events'
 import { type NewMovement, postEvent, setLive } from './ledger'
@@ -73,7 +74,7 @@ async function postChange(
   key: ShopKey,
   row: Change,
   { updatedAt: liveAt }: Result,
-  m: Pick<NewMovement, 'type' | 'note' | 'correctsId'>,
+  m: Pick<NewMovement, 'type' | 'note' | 'correctsId' | 'inCostMinor' | 'currency'>,
 ): Promise<void> {
   const { variantId, delta: quantity } = row
   const source = `outbox:${row.id}`
@@ -90,8 +91,7 @@ async function postChange(
 
 /** What each kind of change does to the ledger once the store applied it */
 export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Change, result: Result) => Promise<void>> = {
-  adjustment: (tx, key, row, result) =>
-    postChange(tx, key, row, result, row.detail as Pick<NewMovement, 'type' | 'note'>),
+  adjustment: (tx, key, row, result) => postChange(tx, key, row, result, row.detail as Adjustment),
   // Recorded when the units arrived. Only its time was missing
   async receipt(tx, key, row, { updatedAt }) {
     await setLive(tx, key, row.movementId!, updatedAt)
@@ -106,7 +106,7 @@ export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Change, result: Re
     await postChange(tx, key, row, result, { type: 'store_edit', note: text.notes.restored })
     await tx
       .update(movements)
-      .set({ resolution: 'restored' })
+      .set({ resolution: 'restored', resolvedBy: row.userId })
       .where(
         and(
           eq(movements.instance, key.instance),

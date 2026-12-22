@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull } from 'drizzle-orm'
 import { adjust, resolveOverwrite } from '../src/adjustments'
 import { WAIT_MS, costVariant, setLayerCost, splitCost } from '../src/costing'
 import { type ShopKey, withShop } from '../src/db'
 import { GIVE_UP_MS, SETTLE_MS, checkDrift } from '../src/drift'
 import type { StoreEvent } from '../src/events'
 import { processInbox, receive } from '../src/inbox'
+import { InputError } from '../src/input'
 import { balance } from '../src/ledger'
+import { carryOver } from '../src/opening-costs'
 import { pushDue } from '../src/outbox'
 import { PurchasingError, createPurchaseOrder, saveLine, saveSupplier, setStatus } from '../src/purchasing'
 import { receive as receiveGoods, retryLine, reverseLine } from '../src/receiving'
@@ -236,11 +238,30 @@ async function run(seed: number): Promise<string[]> {
   const costs = generator(seed + 1_000_000)
   const enterCost = async () => {
     if (costs(5) > 0) return
-    const layers = await database.db.select().from(costLayers).orderBy(costLayers.seq)
+    const layers = await database.db
+      .select()
+      .from(costLayers)
+      .where(gt(costLayers.remaining, 0))
+      .orderBy(costLayers.seq, costLayers.part)
     const layer = layers[costs(layers.length || 1)]
-    const total = costs(10_000)
-    if (layer)
-      await withShop(database.db, key, (tx) => setLayerCost(tx, key, layer.id, total, { userId: 'u1', reason: 'test' }))
+    const unit = costs(1000)
+    const by = { userId: 'u1', reason: 'test' }
+    if (layer) await withShop(database.db, key, (tx) => setLayerCost(tx, key, layer.id, unit, by))
+    // Now and then in another currency, which splits layers
+    const currency = ['USD', 'PKR'][costs(8)]
+    if (currency) await withShop(database.db, key, (tx) => tx.update(shops).set({ currency }))
+    // And what a removed variant cost goes to another one
+    const removed = await database.db
+      .select()
+      .from(movements)
+      .where(and(eq(movements.review, 'variant_removed'), isNull(movements.resolution)))
+      .orderBy(movements.seq)
+    const removal = removed[costs(removed.length || 1)]
+    const to = [...everyone][costs(everyone.size || 1)]
+    if (!removal || !to) return
+    await withShop(database.db, key, (tx) => carryOver(tx, key, removal.id, to, 'u1')).catch((error: unknown) => {
+      if (!(error instanceof InputError)) throw error
+    })
   }
 
   for (let step = 0; step < STEPS; step++) {

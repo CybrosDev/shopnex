@@ -1,10 +1,10 @@
 // What the screens and their actions have in common.
-import { type SQL, and, eq, ilike, inArray, or, sql } from 'drizzle-orm'
+import { type SQL, and, asc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { ShopnexApp } from '@shopnex/app'
 import { Card, Text } from '@shopnex/app/ui'
 import type { Db, ShopKey, Tx } from '../db'
-import { InputError } from '../input'
+import { InputError, parsePrice } from '../input'
 import { type Change, type Kind, type PushResult, refusalText } from '../outbox'
 import { type Item, Layout, type Tab } from '../pages/layout'
 import { orderLines, shops, users, variants } from '../schema'
@@ -33,6 +33,20 @@ export function readNote(typed: string): string | undefined {
   return typed || undefined
 }
 
+/** What a form with a `CurrencyField` says that a unit cost, null when left empty. `of`: what it is the cost of, for errors */
+export function readCost(
+  form: (name: string) => string,
+  currency: string | null,
+  name = 'unitCost',
+  of?: string,
+): number | null {
+  if (!currency) throw new InputError(text.purchasing.noCurrency)
+  if (form('currency') !== currency) throw new InputError(text.costs.otherCurrency)
+  const cost = parsePrice(form(name), currency)
+  if ('error' in cost) throw new InputError(of ? `${of}: ${cost.error}` : cost.error)
+  return cost.value
+}
+
 export const notFound = (c: Context) => c.json({ error: text.notFound }, 404)
 export const notFoundPage = (c: Context, tab: Tab = 'stock') =>
   c.html(
@@ -52,9 +66,15 @@ export function changeName({ kind, detail }: Pick<Change, 'kind' | 'detail'>): s
   return text.types[(detail as { type: keyof typeof text.types }).type]
 }
 
-/** Tells staff what became of a change that was sent to the store */
-export function answer(c: Context, { status, refusal, available }: PushResult, kind: Kind = 'adjustment') {
-  if (status !== 'refused') return c.json({ message: text.result[status] })
+/** Tells staff what became of a change that was sent to the store. `cost`: what was understood of the one they typed */
+export function answer(
+  c: Context,
+  { status, refusal, available }: PushResult,
+  kind: Kind = 'adjustment',
+  cost?: string,
+) {
+  if (status !== 'refused')
+    return c.json({ message: [text.result[status], cost && text.adjust.costSaved(cost)].filter(Boolean).join(' ') })
   const smaller = kind !== 'reversal' && available !== undefined
   const error = smaller ? text.onlyLeft(available) : refusalText(kind, refusal ?? 'INVALID')
   return c.json({ error }, 409)
@@ -129,6 +149,24 @@ export const queryOf = (c: Context): string => (c.req.query('q') ?? '').replaceA
 export function matches({ product, variant }: ReturnType<typeof itemColumns>, q: string): SQL | undefined {
   const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`
   return or(ilike(product, like), ilike(variant, like), ilike(variants.sku, like))
+}
+
+/** The items in the store that match, `limit` at most */
+export async function searchItems(db: Db, key: ShopKey, q: string, limit: number): Promise<Item[]> {
+  const columns = itemColumns(db)
+  return db
+    .select(columns)
+    .from(variants)
+    .where(
+      and(
+        eq(variants.instance, key.instance),
+        eq(variants.shopId, key.shopId),
+        isNull(variants.removedAt),
+        matches(columns, q),
+      ),
+    )
+    .orderBy(asc(columns.product), asc(columns.variant), asc(variants.variantId))
+    .limit(limit)
 }
 
 /** A whole number from an address, or undefined */
