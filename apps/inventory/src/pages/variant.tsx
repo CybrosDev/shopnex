@@ -36,12 +36,15 @@ import {
 } from './layout'
 import type { StockRow } from './stock'
 
-export type HistoryRow = Movement & {
-  balance: number
+/** What is known about a movement */
+export type Explained = Movement & {
   order?: { number: string; channel?: string }
   by?: string
   /** The purchase order that the units arrived for */
   purchase?: Purchase
+}
+export type HistoryRow = Explained & {
+  balance: number
   /** Undefined when it has no units of its own to cost, or not yet */
   cost?: MovementCost
 }
@@ -56,21 +59,21 @@ export const SHOWN = 50
 const typed = (minor: number | null, currency: string) =>
   minor === null ? null : moneyAmount({ amountMinor: minor, currencyCode: currency })
 
-/** When it happened, or why the store does not have it */
-export function when({ liveAt, purchase }: HistoryRow, zone?: string): string {
-  if (liveAt) return formatDate(liveAt, zone)
+/** Why the store does not have it. Undefined when it does */
+export function notInStore({ liveAt, purchase }: Explained): string | undefined {
+  if (liveAt) return undefined
   if (purchase?.state === 'refused') return t.refused
   return purchase?.state === 'reversed' ? t.neverLive : t.notLive
 }
 
 /** What explains a movement, as text */
-export function explain({ type, order, by, note, purchase }: HistoryRow): string | undefined {
+export function explain({ type, order, by, note, purchase }: Explained): string | undefined {
   if (purchase) return [purchase.number, by].filter(Boolean).join(' · ')
   if (order) return [t.order(order.number), order.channel].filter(Boolean).join(' · ')
   return [by, note].filter(Boolean).join(': ') || text.explained[type]
 }
 
-function details(row: HistoryRow) {
+export function details(row: Explained) {
   const { purchase, by } = row
   if (purchase)
     return (
@@ -84,8 +87,11 @@ function details(row: HistoryRow) {
   return explain(row)
 }
 
-const unitCost = ({ unitMinor, currency }: MovementCost) =>
-  unitMinor === null ? text.costs.unknown : price(unitMinor, currency ?? 'USD')
+const unitCost = ({ unitMinor, currency, unknownUnits }: MovementCost) => (
+  <Figure known={unitMinor !== null} unknownUnits={unknownUnits}>
+    {price(unitMinor ?? 0, currency ?? 'USD')}
+  </Figure>
+)
 
 function AdjustForm({
   item,
@@ -326,7 +332,7 @@ export function VariantPage({
           >
             {rows.map((row) => (
               <tr>
-                <td class="inv-date">{when(row, zone)}</td>
+                <td class="inv-date">{row.liveAt ? formatDate(row.liveAt, zone) : notInStore(row)}</td>
                 <th scope="row">{text.types[row.type]}</th>
                 <td class="inv-num">{signed(row.quantity)}</td>
                 <td class="inv-num">{number(row.balance)}</td>

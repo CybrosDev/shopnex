@@ -10,6 +10,7 @@ import {
   hasCost,
 } from '../reports'
 import { text } from '../text'
+import { type Explained, details, notInStore } from './variant'
 import { Figure, ItemLink, Layout, Pager, Table, formatDate, number, price, signed } from './layout'
 
 const t = text.reports
@@ -25,7 +26,7 @@ export type Report =
   | { view: 'products'; summary: Summary; rows: ProductFigures[] }
   | { view: 'channels'; summary: Summary; rows: ChannelFigures[] }
   | { view: 'value'; stock: StockValue; rows: StockValue['rows'] }
-  | { view: 'movements'; rows: MovementRow[] }
+  | { view: 'movements'; rows: (MovementRow & Explained)[] }
 
 export const channelOf = ({ channelId, channelName }: { channelId: string | null; channelName: string | null }) =>
   channelName ?? (channelId === null ? t.admin : t.unknownChannel)
@@ -34,7 +35,15 @@ const address = (path: string, { from, to, payment, currency }: Query, more: Rec
   `${path}?${new URLSearchParams({ from, to, ...(payment && { payment }), ...(currency && { currency }), ...more })}`
 
 /** Gross profit, stock losses and what is left of the profit. Without orders there is no profit to show, only losses */
-export function ProfitStats({ summary: s, currency }: { summary: Summary; currency: string }) {
+export function ProfitStats({
+  summary: s,
+  currency,
+  losses = true,
+}: {
+  summary: Summary
+  currency: string
+  losses?: boolean
+}) {
   const known = hasCost(s)
   const lossesKnown = s.lossesMinor !== 0 || s.lossUnknownUnits === 0
   return (
@@ -50,7 +59,7 @@ export function ProfitStats({ summary: s, currency }: { summary: Summary; curren
           }
         />
       )}
-      {(s.orders > 0 || s.lossesMinor !== 0 || s.lossUnknownUnits > 0) && (
+      {losses && (s.orders > 0 || s.lossesMinor !== 0 || s.lossUnknownUnits > 0) && (
         <Stat
           label={t.losses}
           value={
@@ -60,7 +69,7 @@ export function ProfitStats({ summary: s, currency }: { summary: Summary; curren
           }
         />
       )}
-      {s.orders > 0 && (
+      {losses && s.orders > 0 && (
         <Stat
           label={t.afterLosses}
           value={
@@ -74,7 +83,18 @@ export function ProfitStats({ summary: s, currency }: { summary: Summary; curren
   )
 }
 
-function SummaryCard({ summary: s, currency, products }: { summary: Summary; currency: string; products: boolean }) {
+function SummaryCard({
+  summary: s,
+  currency,
+  products,
+  losses,
+}: {
+  summary: Summary
+  currency: string
+  products: boolean
+  /** Not with only paid or unpaid orders: those losses and edits are not only about these */
+  losses: boolean
+}) {
   return (
     <Card title={t.summary}>
       <div class="inv-stats">
@@ -92,8 +112,8 @@ function SummaryCard({ summary: s, currency, products }: { summary: Summary; cur
             />
           </>
         )}
-        <ProfitStats summary={s} currency={currency} />
-        {(s.editsMinor !== 0 || s.editsUnknownUnits > 0) && (
+        <ProfitStats summary={s} currency={currency} losses={losses} />
+        {losses && (s.editsMinor !== 0 || s.editsUnknownUnits > 0) && (
           <Stat
             label={t.edits}
             value={
@@ -129,8 +149,10 @@ function CostCells({ of, currency }: { of: Omit<Figures, 'refundsMinor'>; curren
           {price(of.costMinor, currency)}
         </Figure>
       </td>
-      <td class="inv-num">{known ? price(of.grossProfitMinor, currency) : text.costs.unknown}</td>
-      <td class="inv-num">{!known ? text.costs.unknown : of.marginPercent === null ? '' : `${of.marginPercent}%`}</td>
+      <td class="inv-num">{known ? price(of.grossProfitMinor, currency) : text.costs.unknownShort}</td>
+      <td class="inv-num">
+        {!known ? text.costs.unknownShort : of.marginPercent === null ? '' : `${of.marginPercent}%`}
+      </td>
     </>
   )
 }
@@ -253,14 +275,17 @@ function Rows({ report, currency, zone }: { report: Report; currency: string; zo
         >
           {report.rows.map((row) => (
             <tr>
-              <td class="inv-date">{formatDate(row.recordedAt, zone)}</td>
+              <td class="inv-date">
+                {formatDate(row.recordedAt, zone)}
+                {!row.liveAt && <span class="inv-note">{notInStore(row)}</span>}
+              </td>
               <th scope="row">
                 <ItemLink item={{ ...row, product: row.title, variant: null }} />
               </th>
               <td>{row.sku}</td>
               <td>{text.types[row.type]}</td>
               <td class="inv-num">{signed(row.quantity)}</td>
-              <td>{[row.orderNumber && text.variant.order(row.orderNumber), row.note].filter(Boolean).join(' · ')}</td>
+              <td>{details(row)}</td>
             </tr>
           ))}
         </Table>
@@ -386,7 +411,12 @@ export function ReportsPage({
       )}
       {!report && <Banner tone="critical">{t.badDates}</Banner>}
       {report && 'summary' in report && currency && (
-        <SummaryCard summary={report.summary} currency={currency} products={view === 'products'} />
+        <SummaryCard
+          summary={report.summary}
+          currency={currency}
+          products={view === 'products'}
+          losses={!query.payment}
+        />
       )}
       {report?.view === 'value' && currency && report.stock.rows.length + report.stock.removed.units > 0 && (
         <ValueStats stock={report.stock} currency={currency} />

@@ -316,7 +316,8 @@ export const text = {
     valueHelp: 'What the units in stock now cost you.',
     removed: 'Removed items, not settled yet',
     settle: 'Settle them in Overview',
-    note: 'Note',
+    inStore: 'In the store',
+    yes: 'Yes',
   },
   // What a movement is called, and what explains it when it has no order or note
   types: {
@@ -407,6 +408,7 @@ export const text = {
     back: 'Back to settings',
     empty: 'Every item has a cost.',
     unknown: 'Cost unknown',
+    unknownShort: 'Unknown',
     unknownFor: (n: number) => `Cost unknown for ${units(n)}`,
     import: 'From a spreadsheet',
     importHelp:
@@ -436,7 +438,9 @@ export const text = {
     importResult: (saved: number, total: string, problems: number) =>
       [
         saved === 0
-          ? 'No costs were saved: every other item has one already.'
+          ? problems === 0
+            ? 'No costs were saved: every item in the file has one already.'
+            : 'No costs were saved.'
           : `Saved the cost of ${saved.toLocaleString('en-US')} ${saved === 1 ? 'item' : 'items'}, ${total} in all.`,
         problems > 0 && `${problems.toLocaleString('en-US')} ${problems === 1 ? 'row was' : 'rows were'} not used.`,
       ]

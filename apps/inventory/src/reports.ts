@@ -1,6 +1,22 @@
 // What the reports show: profit by order, channel and product, stock losses, what the stock is worth, and all movements.
 // The rules are in profit.ts. One currency at a time: amounts in another are left out, or count as unknown cost.
-import { type SQL, and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, notInArray, sql } from 'drizzle-orm'
+import {
+  type SQL,
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  notInArray,
+  sql,
+} from 'drizzle-orm'
 import { currencyOf, reachedStore, splitCost, unitCostOf } from './costing'
 import type { Db, ShopKey } from './db'
 import { removedStock } from './opening-costs'
@@ -403,17 +419,7 @@ export async function stockValue(db: Db, key: ShopKey): Promise<StockValue> {
   }
 }
 
-export type MovementRow = {
-  id: string
-  recordedAt: Date
-  type: MovementType
-  quantity: number
-  variantId: string
-  title: string
-  sku: string | null
-  note: string | null
-  orderNumber: string | null
-}
+export type MovementRow = typeof movements.$inferSelect & { title: string; sku: string | null }
 
 const recordedIn = (key: ShopKey, f: Filter) => {
   const { start, end } = dayRange(f.from, f.to, f.tz)
@@ -428,25 +434,18 @@ const recordedIn = (key: ShopKey, f: Filter) => {
 export const countMovements = (db: Db, key: ShopKey, f: Filter): Promise<number> =>
   db.$count(movements, recordedIn(key, f))
 
-/** Every change of stock recorded in these days, the newest first. Payment and currency do not matter here */
+/** Every change of stock recorded in these days, the newest first, also those the store never got (`liveAt` is null). Payment and currency do not matter here */
 export async function allMovements(db: Db, key: ShopKey, f: Filter, page: Page): Promise<MovementRow[]> {
   const { product, variant, sku } = itemColumns(db)
   const found = await db
     .select({
-      id: movements.id,
-      recordedAt: movements.recordedAt,
-      type: movements.type,
-      quantity: movements.quantity,
-      variantId: movements.variantId,
+      ...getTableColumns(movements),
       product,
       variant,
       sku,
-      note: movements.note,
-      orderNumber: orders.number,
     })
     .from(movements)
     .leftJoin(variants, and(ofShop(variants, key), eq(variants.variantId, movements.variantId)))
-    .leftJoin(orders, and(ofShop(orders, key), eq(orders.orderId, movements.orderId)))
     .where(recordedIn(key, f))
     .orderBy(desc(movements.seq))
     .limit(page.limit)

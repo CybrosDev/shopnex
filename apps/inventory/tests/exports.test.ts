@@ -94,6 +94,10 @@ test('a product named like a formula is written as text, and a loss stays a numb
   assert.equal(row![0], `'=HYPERLINK("x")`)
   assert.equal(row![header!.indexOf(text.reports.grossProfit)], '-5.50')
   assert.equal(row![header!.indexOf(text.reports.currency)], 'USD')
+  // Three decimals
+  await s.sell(2, { currency: 'OMR' })
+  const [, omr] = await s.csv('/export/products.csv?currency=OMR')
+  assert.equal(omr![header!.indexOf(text.reports.revenueBefore)], '2.000')
 })
 
 test('bad dates answer 400 with what to enter, on screen and as a file', async () => {
@@ -120,7 +124,7 @@ test('figures with unknown cost say for how many units, never zero', async () =>
     assert.equal(body.split('Cost unknown for 3 units').length - 1, 4, view)
     assert.ok(!body.includes('100% margin'))
     // The profit and margin of the row
-    assert.equal(body.split('<td class="inv-num">Cost unknown</td>').length - 1, 2)
+    assert.equal(body.split('<td class="inv-num">Unknown</td>').length - 1, 2)
   }
   const [header, row] = await s.csv('/export/orders.csv')
   const t = text.reports
@@ -162,13 +166,16 @@ test('the item page shows what units cost, and exports the whole history', async
   const s = await open()
   await s.move(10, { inCostMinor: 5000 })
   await s.move(10)
+  await s.move(-15, { type: 'damaged' })
+  await s.move(15, { inCostMinor: 3000 })
+  assert.match((await s.get(`/stock/${V}`)).body, /\$5\.00<span class="inv-note">Cost unknown for 5 units/)
   for (let i = 0; i < 51; i++) await s.move(i % 2 ? 1 : -1, i % 2 ? { inCostMinor: 200 } : { type: 'damaged' })
   const { body } = await s.get(`/stock/${V}`)
   assert.ok(body.includes(text.variant.averageCost))
   assert.ok(body.includes('<td class="inv-num">$2.00</td>'))
   const [header, ...rows] = await s.csv(`/export/stock/${V}.csv?tz=Asia/Karachi`)
   // With the opening, which has no units and so no cost
-  assert.equal(rows.length, 1 + 2 + 51)
+  assert.equal(rows.length, 1 + 4 + 51)
   assert.match(rows[0]![0]!, /^\d{4}-\d\d-\d\d \d\d:\d\d$/)
   const costs = rows.map((r) => [text.variant.unitCost, text.reports.unknownUnits].map((n) => r[header!.indexOf(n)]))
   assert.deepEqual(costs.slice(-3), [
@@ -197,8 +204,11 @@ test('currency and payment are kept between views, and unknown ones fall back', 
   await s.sell(2, { currency: 'EUR', financialStatus: 'pending' })
   const { body } = await s.get('/reports?payment=unpaid&currency=EUR')
   assert.match(body, /€20\.00/)
+  // Losses are not about paid or unpaid orders
+  assert.ok(!body.includes(text.reports.losses) && !body.includes(text.reports.afterLosses))
   assert.match(body, /payment=unpaid&amp;currency=EUR&amp;view=movements/)
   const fallback = (await s.get('/reports?payment=x&currency=x&view=x')).body
   assert.match(fallback, /\$10\.00/)
+  assert.ok(fallback.includes(text.reports.losses))
   assert.doesNotMatch(fallback, /€\d/)
 })

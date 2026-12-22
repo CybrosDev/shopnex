@@ -64,9 +64,9 @@ setInterval(() => void checkStock(), 60_000)
 const costStock = oneAtATime(() => costAll(database.db))
 void costStock()
 setInterval(() => void costStock(), 60_000)
-// Before the first page is opened, then as the tables grow
+// Before the queries of the first page, then as the tables grow. Not awaited: a lock must not keep the app from starting
 const statistics = oneAtATime(() => refreshStatistics(database.db))
-await statistics()
+void statistics()
 setInterval(() => void statistics(), 600_000)
 
 const app = buildApp({ shopnex, db: database.db, appUrl: APP_URL, onWebhook: () => void runInbox() })

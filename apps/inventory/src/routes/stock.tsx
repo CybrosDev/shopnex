@@ -8,9 +8,9 @@ import { InputError, parseQuantity } from '../input'
 import { type Movement, history } from '../ledger'
 import { price } from '../pages/layout'
 import { StockPage } from '../pages/stock'
-import { type HistoryRow, SHOWN, VariantPage, explain, when } from '../pages/variant'
+import { type Explained, type HistoryRow, SHOWN, VariantPage, explain, notInStore } from '../pages/variant'
 import { purchasesOf } from '../receiving'
-import { itemValues, movementCosts } from '../reports'
+import { type MovementCost, itemValues, movementCosts } from '../reports'
 import { costChanges, costLayers, orders, outbox, variants } from '../schema'
 import { text } from '../text'
 import {
@@ -40,7 +40,7 @@ import {
 } from './shared'
 
 const PAGE = 50
-/** How many movements are explained at a time */
+/** How many movements are explained at a time: Postgres takes 65,535 values in a query */
 const EXPLAINED = 10_000
 
 const ofShop = (key: ShopKey) => and(eq(variants.instance, key.instance), eq(variants.shopId, key.shopId))
@@ -95,12 +95,13 @@ const changesOf = (db: Db, key: ShopKey, variantId: string) =>
     .orderBy(desc(costChanges.at))
     .limit(SHOWN)
 
-/** Movements with what the history shows next to them */
-async function explained<M extends Movement & { balance: number }>(
-  db: Db,
-  key: ShopKey,
-  rows: M[],
-): Promise<HistoryRow[]> {
+/** Movements with what explains them */
+export async function explained<M extends Movement>(db: Db, key: ShopKey, rows: M[]): Promise<(M & Explained)[]> {
+  if (rows.length > EXPLAINED)
+    return [
+      ...(await explained(db, key, rows.slice(0, EXPLAINED))),
+      ...(await explained(db, key, rows.slice(EXPLAINED))),
+    ]
   // A reversal is of the purchase that it corrects
   const purchaseOf = (m: Movement) => (m.type === 'purchase_reversed' ? m.correctsId : m.type === 'purchase' && m.id)
   const [shop, names, byId, purchases] = await Promise.all([
@@ -113,8 +114,6 @@ async function explained<M extends Movement & { balance: number }>(
       rows.flatMap((r) => purchaseOf(r) || []),
     ),
   ])
-  const ids = rows.map((r) => r.id)
-  const costs = await movementCosts(db, key, ids, shop?.currency ?? null)
   return rows.map((row) => {
     const order = byId.get(row.orderId ?? '')
     return {
@@ -122,9 +121,23 @@ async function explained<M extends Movement & { balance: number }>(
       order: order && { number: order.number, channel: shop?.channels[order.channelId ?? ''] },
       by: names.get(row.userId ?? ''),
       purchase: purchases.get(purchaseOf(row) || ''),
-      cost: costs.get(row.id),
     }
   })
+}
+
+/** The history with what explains each change, and what its units cost */
+async function withCosts(
+  db: Db,
+  key: ShopKey,
+  found: Awaited<ReturnType<typeof history>>,
+  currency: string | null,
+): Promise<HistoryRow[]> {
+  const costs = new Map<string, MovementCost>()
+  for (let i = 0; i < found.length; i += EXPLAINED) {
+    const ids = found.slice(i, i + EXPLAINED).map((r) => r.id)
+    for (const [id, cost] of await movementCosts(db, key, ids, currency)) costs.set(id, cost)
+  }
+  return (await explained(db, key, found)).map((row) => ({ ...row, cost: costs.get(row.id) }))
 }
 
 export function stockRoutes({ shopnex, db }: Deps) {
@@ -166,7 +179,7 @@ export function stockRoutes({ shopnex, db }: Deps) {
     const [shop, names, shown, [value], waiting, layers, changes, lastCostMinor] = await Promise.all([
       readShop(db, key),
       staffNames(db, key),
-      explained(db, key, rows),
+      withCosts(db, key, rows, currency),
       itemValues(db, key, currency, item.variantId),
       db
         .select()
@@ -217,16 +230,13 @@ export function stockRoutes({ shopnex, db }: Deps) {
     if (!item) return notFound(c)
     const date = csvDates(zoneOf(c) ?? 'UTC')
     const found = await history(db, key, item.variantId, ALL)
-    const rows: HistoryRow[] = []
-    // Postgres takes 65,535 values in a query
-    for (let i = 0; i < found.length; i += EXPLAINED)
-      rows.push(...(await explained(db, key, found.slice(i, i + EXPLAINED))))
+    const rows = await withCosts(db, key, found, await currencyOf(db, key))
     const t = text.variant
     const header = [t.date, t.type, t.quantity, t.balance, t.unitCost, text.reports.unknownUnits, text.reports.currency]
     return sendCsv(c, 'stock-history', [
       [...header, t.source],
       ...rows.map((row) => [
-        row.liveAt ? date(row.liveAt) : when(row),
+        row.liveAt ? date(row.liveAt) : (notInStore(row) ?? null),
         text.types[row.type],
         row.quantity,
         row.balance,

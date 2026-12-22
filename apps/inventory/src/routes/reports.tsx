@@ -4,6 +4,7 @@ import type { Cell } from '../csv'
 import type { Db, ShopKey } from '../db'
 import { InputError } from '../input'
 import { type Query, type Report, ReportsPage, VIEWS, type View, channelOf } from '../pages/reports'
+import { explain, notInStore } from '../pages/variant'
 import { dayRange, last30Days } from '../profit'
 import {
   type Figures,
@@ -22,6 +23,7 @@ import {
 } from '../reports'
 import { text } from '../text'
 import { ALL, type Deps, csvAmount, csvDates, keyOf, notFound, pageOf, readShop, sendCsv, zoneOf } from './shared'
+import { explained } from './stock'
 
 const t = text.reports
 
@@ -55,7 +57,10 @@ async function readReport(db: Db, key: ShopKey, view: View, filter: Filter | und
     return { view, stock, rows: stock.rows } satisfies Report
   }
   if (!filter) return undefined
-  if (view === 'movements') return { view, rows: await allMovements(db, key, filter, page) } satisfies Report
+  if (view === 'movements') {
+    const rows = await explained(db, key, await allMovements(db, key, filter, page))
+    return { view, rows } satisfies Report
+  }
   const found = await readOrders(db, key, filter)
   const totals = await summary(db, key, filter, found)
   if (view === 'orders') return { view, summary: totals, rows: await byOrder(db, key, filter, found) } satisfies Report
@@ -111,15 +116,23 @@ function cellsOf(report: Report, currency: string | null, tz: string): Cell[][] 
       ]
     case 'movements':
       return [
-        [t.date, text.stock.product, text.stock.sku, text.variant.type, text.variant.quantity, t.order, t.note],
+        [
+          t.date,
+          text.stock.product,
+          text.stock.sku,
+          text.variant.type,
+          text.variant.quantity,
+          t.inStore,
+          text.variant.source,
+        ],
         ...report.rows.map((r) => [
           date(r.recordedAt),
           r.title,
           r.sku,
           text.types[r.type],
           r.quantity,
-          r.orderNumber,
-          r.note,
+          notInStore(r) ?? t.yes,
+          explain(r) ?? null,
         ]),
       ]
   }

@@ -6,6 +6,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { adjust, resolveOverwrite } from '../src/adjustments'
 import { buildApp } from '../src/app'
+import { parseCsv } from '../src/csv'
 import { type ShopKey, withShop } from '../src/db'
 import { GIVE_UP_MS, SETTLE_MS, checkDrift } from '../src/drift'
 import { processInbox, receive as receiveEvent } from '../src/inbox'
@@ -462,6 +463,14 @@ test('the screens: receive, see why a line was refused, reverse it', async () =>
   const overview = await page('/')
   assert.ok(overview.includes(why) && overview.includes(`href="${here}"`))
   assert.ok((await page(`/stock/${V}`)).includes(text.variant.refused))
+  // The reports say the same as the item's page, in both forms
+  const report = await page('/reports?view=movements')
+  assert.ok(report.includes(text.variant.refused) && report.includes(`href="${here}"`))
+  const refused = parseCsv(await page('/export/movements.csv')).filter((row) => row.includes(text.variant.refused))
+  assert.deepEqual(
+    refused.map((row) => row.slice(-3)),
+    [['30', text.variant.refused, 'PO-0001 · Ayesha']],
+  )
 
   for (const id of ['nope', randomUUID()]) assert.equal((await post(`/api/receipt-lines/${id}/reverse`)).status, 404)
   const [line] = await s.states()

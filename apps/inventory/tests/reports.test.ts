@@ -300,9 +300,9 @@ test('all movements, the newest first, without readings that found no difference
   const id = await sell([{ variantId: 'a', quantity: 1 }])
   const rows = await allMovements(database.db, key, all, page)
   assert.deepEqual(
-    rows.map((r) => [r.type, r.quantity, r.title, r.sku, r.orderNumber]),
+    rows.map((r) => [r.type, r.quantity, r.title, r.sku, r.orderId]),
     [
-      ['sale', -1, 'Shirt / a', 'sku-a', id.slice(1)],
+      ['sale', -1, 'Shirt / a', 'sku-a', id],
       ['purchase', 5, 'Shirt / a', 'sku-a', null],
     ],
   )
