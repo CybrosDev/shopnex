@@ -146,7 +146,8 @@ The store sends two events in one transaction: `inventory.updated` (exact quanti
 
 1. `inventory.updated` with reason `order` creates the sale movement and consumes cost layers.
 2. It is matched to an order line total with the same variant and quantity, using the closest event timestamp within
-   10 seconds. The timestamps are set when the event happens and do not change on retries.
+   10 seconds. An order event never matches a stock event after it, as the store sends the stock event first. The
+   timestamps are set when the event happens and do not change on retries.
 3. Either event may arrive first. An unmatched one waits and is matched when the other arrives.
 
 Two orders for the same variant and quantity in the same moment could be swapped. Quantities, total cost and channel

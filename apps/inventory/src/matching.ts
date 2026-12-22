@@ -1,6 +1,16 @@
 // Pairs the store's stock events with the orders behind them. The store sends the two separately and names neither in the
 // other, so variant, quantity and time are all there is to go by.
-export type Timed = { id: string; variantId: string; quantity: number; at: Date }
+export type Timed = {
+  id: string
+  variantId: string
+  quantity: number
+  at: Date
+  /**
+   * For a candidate timed by an order event. The store sends that after the stock event, before it lets another order
+   * have the variant: so the candidate is never before its event
+   */
+  followsEvent?: boolean
+}
 
 /** Closest pairs first, each side used once. Equal distances go to the earlier candidate, then the lower id */
 export function matchNearest(
@@ -12,6 +22,7 @@ export function matchNearest(
     .flatMap((event) =>
       candidates
         .filter((c) => c.variantId === event.variantId && c.quantity === event.quantity)
+        .filter((c) => !c.followsEvent || c.at >= event.at)
         .map((candidate) => ({ event, candidate, distance: Math.abs(+event.at - +candidate.at) })),
     )
     .filter((p) => p.distance <= windowMs)

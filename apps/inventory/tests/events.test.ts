@@ -119,6 +119,66 @@ test('sales of neighbouring orders end at their own order, in any order of arriv
   }
 })
 
+test('sales in a burst end at their own order, in any order of arrival', async () => {
+  const saleA = stock('order', t(10), 9, -1)
+  const orderA = event('order.created', t(10.02), orderOf('oA', t(9.99), [{ id: 'l1', quantity: 1 }]))
+  const saleB = stock('order', t(10.022), 8, -1)
+  const orderB = event('order.created', t(10.04), orderOf('oB', t(9.991), [{ id: 'l2', quantity: 1 }]))
+  for (const arrival of permutations([saleA, orderA, saleB, orderB])) {
+    await database.reset()
+    await open(10)
+    await send(...arrival)
+    const sales = (await all()).filter((m) => m.type === 'sale')
+    assert.deepEqual(
+      sales.map((m) => [m.eventId, m.orderId]),
+      [
+        [saleA.id, 'oA'],
+        [saleB.id, 'oB'],
+      ],
+      arrival.map((e) => [saleA, orderA, saleB, orderB].indexOf(e)).join(' '),
+    )
+  }
+})
+
+test('cancellations with restock in a burst get their own lines, in any order of arrival', async () => {
+  const cancelled = (id: string, line: string, at: number) =>
+    event(
+      'order.cancelled',
+      t(at),
+      orderOf(id, t(1), [{ id: line, quantity: 1 }], { cancelledAt: t(at - 0.001).toISOString() }),
+    )
+  const events = [
+    stock('restock', t(50), 9, 1),
+    cancelled('oA', 'l1', 50.02),
+    stock('restock', t(50.022), 10, 1),
+    cancelled('oB', 'l2', 50.04),
+  ]
+  for (const arrival of permutations(events)) {
+    await database.reset()
+    await open(8)
+    await send(...arrival)
+    const returns = (await all()).filter((m) => m.type === 'sale_returned')
+    assert.deepEqual(
+      returns.map((m) => [m.orderId, m.orderLineId]),
+      [
+        ['oA', 'l1'],
+        ['oB', 'l2'],
+      ],
+      arrival.map((e) => events.indexOf(e)).join(' '),
+    )
+  }
+})
+
+test('an order whose created event was lost still explains its sale', async () => {
+  await open(10)
+  // Placed just before the sale: its time is not that of an event that follows the sale
+  await send(
+    stock('order', t(10), 9, -1),
+    event('order.paid', t(60), orderOf('o1', t(9.9), [{ id: 'l1', quantity: 1 }])),
+  )
+  assert.equal((await all()).at(-1)!.orderId, 'o1')
+})
+
 test('one variant on two lines: one sale of 3, two returns of 1 and 2', async () => {
   const lines = [
     { id: 'l1', quantity: 1 },

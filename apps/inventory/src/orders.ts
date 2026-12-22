@@ -3,7 +3,7 @@
 import { type SQL, and, eq, isNotNull, isNull, like, not, notExists, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { ShopKey, Tx } from './db'
-import { matchNearest } from './matching'
+import { type Timed, matchNearest } from './matching'
 import { movements, orderLines, orders } from './schema'
 
 /** What we use of an order as the store's API and webhooks give it */
@@ -121,13 +121,14 @@ export async function linkOrders(tx: Tx, key: ShopKey, variantIds: string[]): Pr
           orderId: orders.orderId,
           quantity: sql`sum(${orderLines.quantity})`.mapWith(Number),
           at: soldAt,
+          followsEvent: sql<boolean>`${orders.createdEventAt} is not null`,
           movementId: movements.id,
         })
         .from(orderLines)
         .innerJoin(orders, orderOfLine)
         .leftJoin(movements, and(holds('sale'), eq(movements.orderId, orders.orderId)))
         .where(and(line, near))
-        .groupBy(orders.orderId, soldAt, movements.id),
+        .groupBy(orders.orderId, soldAt, orders.createdEventAt, movements.id),
     )
     await link(tx, key, variantId, 'sale_returned', cancelledAt, (near) =>
       tx
@@ -136,6 +137,7 @@ export async function linkOrders(tx: Tx, key: ShopKey, variantIds: string[]): Pr
           orderId: orders.orderId,
           quantity: orderLines.quantity,
           at: cancelledAt,
+          followsEvent: sql<boolean>`true`, // `cancelled_at` too is set after the units are back
           movementId: movements.id,
         })
         .from(orderLines)
@@ -146,7 +148,7 @@ export async function linkOrders(tx: Tx, key: ShopKey, variantIds: string[]): Pr
   }
 }
 
-type Candidate = { id: string; orderId: string; quantity: number; at: Date; movementId: string | null }
+type Candidate = Omit<Timed, 'variantId'> & { orderId: string; movementId: string | null }
 
 /**
  * Matches the movements around those without an order again, also the ones that have one: when events arrive out of

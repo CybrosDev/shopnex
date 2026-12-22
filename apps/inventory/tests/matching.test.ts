@@ -33,3 +33,14 @@ test('the closest pair wins, each side is used once, and ties go to the earlier 
   assert.deepEqual(pairs([at('s', 100)], [at('late', 200), at('early', 0)]), ['s-early'])
   assert.deepEqual(pairs([at('s', 0)], [at('b', 5), at('a', 5)]), ['s-a'])
 })
+
+test('in a burst, each sale gets the order event that follows it', () => {
+  const orders = [at('oA', 20), at('oB', 40)].map((o) => ({ ...o, followsEvent: true }))
+  assert.deepEqual(pairs([at('sA', 0), at('sB', 22)], orders), ['sA-oA', 'sB-oB'])
+})
+
+test('a candidate before its event matches only when its time is not that of an order event', () => {
+  assert.deepEqual(pairs([at('s', 10)], [{ ...at('o', 9), followsEvent: true }]), [])
+  assert.deepEqual(pairs([at('s', 10)], [{ ...at('o', 10), followsEvent: true }]), ['s-o'])
+  assert.deepEqual(pairs([at('s', 10)], [at('o', 9)]), ['s-o'])
+})
