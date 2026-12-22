@@ -1,6 +1,6 @@
 // The app's copy of orders (no customer data), and the links from stock movements to them. The store takes stock once per
 // variant of an order, but gives it back once per line, so sales are matched to variants and returns to lines.
-import { type SQL, and, eq, isNotNull, isNull, like, not, notExists, sql } from 'drizzle-orm'
+import { type SQL, and, arrayContained, eq, isNotNull, isNull, like, not, notExists, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { tryCostVariant } from './costing'
 import type { ShopKey, Tx } from './db'
@@ -40,7 +40,7 @@ const ofShop = (table: typeof orders | typeof orderLines | typeof movements, key
 
 /**
  * Adds the order or brings it up to date. `stateAt` is the store's time of this copy (by default when the order last
- * changed): a copy older than the one we have adds only its event times and a cancellation, which is never undone.
+ * changed): a copy older than the one we have adds only its event times, a cancellation, which is never undone, and refunds.
  * Call `linkOrders` for its variants afterwards.
  */
 export async function saveOrder(
@@ -49,8 +49,6 @@ export async function saveOrder(
   order: StoreOrder,
   at: { createdEventAt?: Date; cancelEventAt?: Date; stateAt?: Date },
 ): Promise<void> {
-  // All of them, so they replace what the events told
-  const refunds = order.transactions?.filter((t) => t.kind === 'refund' && t.status === 'success')
   const state = {
     number: String(order.orderNumber),
     channelId: order.channelId,
@@ -60,10 +58,6 @@ export async function saveOrder(
     taxesIncluded: order.taxesIncluded,
     taxLines: order.taxLines.map((t) => ({ title: t.title, ratePercent: t.ratePercent, amountMinor: t.amountCents })),
     stateAt: at.stateAt ?? new Date(order.updatedAt),
-    ...(refunds && {
-      refundedMinor: refunds.reduce((sum, t) => sum + t.amountCents, 0),
-      refundIds: refunds.map((t) => t.id),
-    }),
   }
   if (at.createdEventAt) await unlinkGuess(tx, key, order.id)
   await tx
@@ -92,6 +86,15 @@ export async function saveOrder(
     .where(
       and(ofShop(orders, key), eq(orders.orderId, order.id), sql`${orders.stateAt} <= ${state.stateAt.toISOString()}`),
     )
+  // All refunds up to now. They only grow in number, so this is older than what we have only when we know one that it lacks
+  const refunds = order.transactions?.filter((t) => t.kind === 'refund' && t.status === 'success') ?? []
+  if (refunds.length > 0) {
+    const refundIds = refunds.map((t) => t.id)
+    await tx
+      .update(orders)
+      .set({ refundIds, refundedMinor: refunds.reduce((sum, t) => sum + t.amountCents, 0) })
+      .where(and(ofShop(orders, key), eq(orders.orderId, order.id), arrayContained(orders.refundIds, refundIds)))
+  }
   if (order.items.length === 0) return
   // Lines never change in the store, except that a deleted product or variant is no longer named: keep what we had
   await tx

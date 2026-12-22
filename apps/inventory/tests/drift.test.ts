@@ -158,6 +158,8 @@ test('orders the app never heard of are fetched first, once, for 48 hours back, 
   const day = 24 * HOUR
   s.during(day, () => s.sell(['v2', 9]))
   s.setStock('v2', 10) // in the store's list only: too long ago
+  // No day without a check: that would be a gap
+  await s.check(4 * day - 3 * HOUR)
   const known = s.during(4 * day - 2 * HOUR, () => s.sell(['v1', 5]))
   await s.deliver(...known)
   s.during(4 * day - HOUR, () => s.sell(['v1', 2], ['v2', 1]))
@@ -294,7 +296,7 @@ test('orders from before the last reading are not fetched', async () => {
   assert.deepEqual([await s.bal('v1'), await s.bal('v2')], [8, 8])
 })
 
-test('after a gap, what changed of known orders is read again once, unless we have newer news', async () => {
+test('after a gap, what changed of known orders is read again once, and refunds whatever our newest news', async () => {
   const s = await open({ v1: 10 })
   for (let i = 0; i < 3; i++) await s.deliver(...s.during(100 + i, () => s.sell(['v1', 1])))
   const [refunded, cancelled, newer] = s.orders as [Row, Row, Row]
@@ -323,13 +325,43 @@ test('after a gap, what changed of known orders is read again once, unless we ha
   await database.db.update(shops).set({ createdAt: t(0), checkedAt: t(HOUR), syncedAt: t(2 * HOUR) })
   s.calls.length = 0
   await s.check(2 * HOUR)
-  assert.deepEqual(await state(), [['partially_refunded', 300, false], ['paid', 0, true], before])
+  // Of the last, only the refund was news
+  assert.deepEqual(await state(), [
+    ['partially_refunded', 300, false],
+    ['paid', 0, true],
+    ['paid', 300, false],
+  ])
   await s.check(3 * HOUR)
   assert.equal(s.calls.filter((c) => c.path.startsWith('/orders?')).length, 1)
   // Its event, late after all, does not count twice
   const data = { ...refunded, refund: { id: 'r1', amountCents: 300 } }
   await s.deliver({ id: 'wh-late', type: 'order.refunded', at: t(200), data })
   assert.equal((await state())[0]![1], 300)
+})
+
+test('a day without a check is a gap, which stays open until every order was read', async () => {
+  const s = await open({ v1: 10, v2: 10 })
+  await s.deliver(...s.during(HOUR, () => s.sell(['v1', 1])))
+  const [refunded] = s.orders as [Row]
+  // The app was down: nothing was delivered, and nothing was subscribed or read again
+  await database.db.update(shops).set({ createdAt: t(0), checkedAt: t(2 * HOUR) })
+  const transactions = [{ id: 'r1', kind: 'refund', status: 'success', amountCents: 300 }]
+  const updatedAt = t(3 * HOUR).toISOString()
+  Object.assign(refunded, { financialStatus: 'partially_refunded', transactions, updatedAt })
+  s.during(4 * HOUR, () => s.sell(['v2', 1]))
+  const refundedMinor = async () =>
+    (await database.db.select().from(orders).where(eq(orders.orderId, refunded.id)))[0]!.refundedMinor
+  await s.check(25 * HOUR)
+  assert.equal(await refundedMinor(), 0, 'checked 23 hours ago')
+
+  await database.db.update(shops).set({ checkedAt: t(2 * HOUR) })
+  let fails = true
+  refuse(s, 500, (id) => fails && id === refunded.id)
+  await s.check(27 * HOUR)
+  assert.deepEqual([await refundedMinor(), await s.bal('v2')], [0, 9], 'the difference is explained all the same')
+  fails = false
+  await s.check(28 * HOUR)
+  assert.equal(await refundedMinor(), 300)
 })
 
 /** Makes requests for some orders, or for the list, fail */

@@ -44,6 +44,12 @@ type Table =
   | typeof shops
   | typeof variants
 const ofShop = (table: Table, key: ShopKey) => and(eq(table.instance, key.instance), eq(table.shopId, key.shopId))
+/** The orders placed since the app was installed. A webhook can bring an older one, whose cost we cannot know */
+const counted = (db: Db, key: ShopKey) =>
+  and(
+    ofShop(orders, key),
+    sql`${orders.placedAt} >= (${db.select({ at: shops.createdAt }).from(shops).where(ofShop(shops, key))})`,
+  )
 const total = (value: SQL | typeof costLayers.remaining, where: SQL = sql`true`) =>
   sql`coalesce(sum(${value}) filter (where ${where}), 0)`.mapWith(Number)
 
@@ -137,7 +143,7 @@ async function readOrders(db: Db, key: ShopKey, f: Filter, page?: Page) {
     .from(orders)
     .where(
       and(
-        ofShop(orders, key),
+        counted(db, key),
         eq(orders.currency, f.currency),
         isNull(orders.cancelledAt),
         gte(orders.placedAt, start),
@@ -219,7 +225,12 @@ async function readLosses(db: Db, key: ShopKey, f: Filter) {
     .select({ id: movements.id })
     .from(movements)
     .where(and(ofShop(movements, key), writtenOff, during(writtenOffAt)))
-  const removed = removals.length > 0 ? await removedStock(db, key, removals.map((r) => r.id), f.currency) : new Map() // prettier-ignore
+  const removed = await removedStock(
+    db,
+    key,
+    removals.map((r) => r.id),
+    f.currency,
+  )
   const costOf = new Map(rows.map((r) => [r.type, r]))
   const edits = costOf.get('store_edit')
   const losses = rows.filter((r) => r.type !== 'store_edit')
@@ -234,7 +245,7 @@ async function readLosses(db: Db, key: ShopKey, f: Filter) {
 
 /** The currencies that there is something to report in */
 async function currenciesOf(db: Db, key: ShopKey): Promise<string[]> {
-  const ofOrders = await db.selectDistinct({ currency: orders.currency }).from(orders).where(ofShop(orders, key))
+  const ofOrders = await db.selectDistinct({ currency: orders.currency }).from(orders).where(counted(db, key))
   const ofLayers = await db
     .selectDistinct({ currency: costLayers.currency })
     .from(costLayers)
@@ -350,20 +361,17 @@ export async function stockValue(db: Db, key: ShopKey): Promise<StockValue> {
     .from(movements)
     .where(and(ofShop(movements, key), eq(movements.review, 'variant_removed'), isNull(movements.resolution)))
   const removed = { valueMinor: 0, units: 0, unknownUnits: 0 }
-  if (open.length > 0)
-    for (const r of (
-      await removedStock(
-        db,
-        key,
-        open.map((m) => m.id),
-        currency,
-      )
-    ).values()) {
-      // prettier-ignore
-      removed.valueMinor += r.costMinor
-      removed.units += r.units
-      removed.unknownUnits += Math.max(0, r.units - r.known)
-    }
+  const byRemoval = await removedStock(
+    db,
+    key,
+    open.map((m) => m.id),
+    currency,
+  )
+  for (const r of byRemoval.values()) {
+    removed.valueMinor += r.costMinor
+    removed.units += r.units
+    removed.unknownUnits += Math.max(0, r.units - r.known)
+  }
   const rows = found.map(({ product, variant, ...row }) => ({ ...row, title: itemName({ product, variant }) }))
   return {
     currency,

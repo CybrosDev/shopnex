@@ -20,6 +20,7 @@ export const SETTLE_MS = 5 * 60_000
 export const GIVE_UP_MS = 26 * 3_600_000
 const HOUR_MS = 3_600_000
 const ORDERS_MS = 48 * HOUR_MS
+const GAP_MS = 24 * HOUR_MS
 const PAGE = 100
 /** Variants compared in one transaction, which holds up the shop's events */
 const CHUNK = 100
@@ -46,7 +47,6 @@ export const checkDrift = (db: Db, shop: ShopContext, now = new Date()): Promise
 async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
   const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
   const check: Check = { id: randomUUID(), now, orders: 'not read' }
-  const startedAt = new Date()
   const reads: Read[] = []
   for await (const { readAt, products } of readProducts(shop))
     reads.push({
@@ -63,15 +63,15 @@ async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
     }
   await whenReady(db, key, (tx) => closeMissing(tx, key, check, reads))
 
-  // Not the time now: when the products were read again meanwhile, the next check must see that
-  const done = () =>
-    whenReady(db, key, (tx) => tx.update(shops).set({ checkedAt: startedAt }).where(ofShop(shops, key)))
-  const missedSince = await gapSince(db, key)
+  // When the check began: if the products were read again meanwhile, the next one must see that
+  const done = () => whenReady(db, key, (tx) => tx.update(shops).set({ checkedAt: now }).where(ofShop(shops, key)))
+  const missedSince = await gapSince(db, key, now)
   if (unsettled.length === 0 && !missedSince) return void (await done())
   let failure: unknown
+  let complete = true
   try {
     const since = await ordersSince(db, key, now, unsettled)
-    await fetchOrders(db, shop, key, missedSince && missedSince < since ? missedSince : since)
+    complete = await fetchOrders(db, shop, key, missedSince && missedSince < since ? missedSince : since, !!missedSince)
     check.orders = 'read'
   } catch (error) {
     failure = error
@@ -79,7 +79,8 @@ async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
   }
   for (const read of unsettled) await whenReady(db, key, (tx) => compare(tx, key, check, read))
   if (failure) throw failure
-  await done()
+  // What a gap hid is only looked for until a check is complete
+  if (complete || !missedSince) await done()
 }
 
 /** Does nothing for a shop whose products are being read again: that records everything */
@@ -300,36 +301,45 @@ async function ordersSince(db: Db, key: ShopKey, now: Date, reads: Read[]): Prom
 }
 
 /**
- * When the products were read again since the last complete check, events were missed: orders may have been paid, refunded
- * or cancelled without us. Gives the time from which to read them again.
+ * Events were missed when the products were read again since the last complete check, or may have been when that is a day
+ * ago: the store gives up on a webhook after about 25 hours. Orders may have been paid, refunded or cancelled without us.
+ * Gives the time from which to read them again.
  */
-async function gapSince(db: Db, key: ShopKey): Promise<Date | undefined> {
+async function gapSince(db: Db, key: ShopKey, now: Date): Promise<Date | undefined> {
   const [shop] = await db.select().from(shops).where(ofShop(shops, key))
-  if (!shop?.checkedAt || !shop.syncedAt || shop.syncedAt <= shop.checkedAt) return undefined
+  if (!shop?.checkedAt) return undefined
+  const readAgain = shop.syncedAt !== null && shop.syncedAt > shop.checkedAt
+  if (!readAgain && +now - +shop.checkedAt <= GAP_MS) return undefined
   // ponytail: an older order that changed in the gap keeps its old state, go further back if that shows in the profit
   return new Date(Math.max(+shop.checkedAt - ORDERS_MS, +shop.createdAt))
 }
 
 /**
  * Adds the orders since then that we never heard of, and brings those that changed since our copy up to date. Throws when
- * the list cannot be read; an order that cannot is left out
+ * the list cannot be read. An order that cannot is left out, and makes the answer false unless the store no longer has it.
+ * After a gap those with a refund are read whatever our copy: a later event may have hidden that its webhook was lost.
  */
-async function fetchOrders(db: Db, shop: ShopContext, key: ShopKey, since: Date): Promise<void> {
+async function fetchOrders(db: Db, shop: ShopContext, key: ShopKey, since: Date, afterGap: boolean): Promise<boolean> {
   const { api } = shop.admin
-  const recent = new Map<string, Date>()
+  const recent = new Map<string, { updatedAt: Date; refunded: boolean }>()
   // Newest first
   for (let offset = 0; ; offset += PAGE) {
     const { items } = await api.get('/orders', { params: { query: { limit: PAGE, offset } } })
     const inTime = items.filter((o) => new Date(o.createdAt) >= since)
-    for (const { id, updatedAt } of inTime) recent.set(id, new Date(updatedAt))
+    for (const { id, updatedAt, financialStatus } of inTime)
+      recent.set(id, { updatedAt: new Date(updatedAt), refunded: financialStatus.endsWith('refunded') })
     if (inTime.length < PAGE) break
   }
-  if (recent.size === 0) return
+  if (recent.size === 0) return true
   const known = await db
     .select({ id: orders.orderId, stateAt: orders.stateAt })
     .from(orders)
     .where(and(ofShop(orders, key), inArray(orders.orderId, [...recent.keys()])))
-  for (const { id, stateAt } of known) if (stateAt && stateAt >= recent.get(id)!) recent.delete(id)
+  for (const { id, stateAt } of known) {
+    const { updatedAt, refunded } = recent.get(id)!
+    if (stateAt && stateAt >= updatedAt && !(afterGap && refunded)) recent.delete(id)
+  }
+  let complete = true
   for (const id of recent.keys())
     try {
       const order = (await api.get('/orders/{id}', { params: { path: { id } } })) as StoreOrder
@@ -340,8 +350,10 @@ async function fetchOrders(db: Db, shop: ShopContext, key: ShopKey, since: Date)
       })
     } catch (error) {
       const { status } = error as { status?: number }
+      if (status !== 404) complete = false
       log.warn({ ...key, orderId: id, reason: reasonOf(error), status }, 'Order could not be read')
     }
+  return complete
 }
 
 /** The differences to show to staff: those that lasted */

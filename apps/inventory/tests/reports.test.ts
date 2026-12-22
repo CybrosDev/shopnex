@@ -15,7 +15,17 @@ const failures = costingFailures()
 before(async () => void (database = await testDatabase()))
 beforeEach(async () => {
   await database.reset()
-  await inShop((tx) => tx.update(shops).set({ currency: 'PKR', channels: { web: 'Website' } }))
+  key = FIRST
+  await openShop()
+})
+/** Of `key`, installed on 1 January, with the variants a and b of p1, and c of p2 */
+async function openShop() {
+  await inShop((tx) =>
+    tx
+      .update(shops)
+      .set({ currency: 'PKR', channels: { web: 'Website' }, createdAt: new Date('2026-01-01') })
+      .where(eq(shops.shopId, key.shopId)),
+  )
   await database.db.insert(variants).values(
     ['a', 'b', 'c'].map((id) => ({
       ...key,
@@ -27,11 +37,12 @@ beforeEach(async () => {
       tracked: true,
     })),
   )
-})
+}
 afterEach(() => assert.deepEqual(failures(), []))
 after(() => database.close())
 
-const key: ShopKey = { instance: 'https://shop.example.com', shopId: 'default' }
+const FIRST: ShopKey = { instance: 'https://shop.example.com', shopId: 'default' }
+let key = FIRST
 const inShop = <T>(fn: (tx: Tx) => Promise<T>) => withShop(database.db, key, fn)
 const PLACED = '2026-01-10T12:00:00.000Z'
 const all: Filter = { from: '2026-01-01', to: '2099-12-31', tz: 'UTC', currency: 'PKR' }
@@ -234,6 +245,43 @@ test('stock value equals remaining layers; removed variants are apart', async ()
   assert.deepEqual([valueMinor, unknownUnits], [0, 11])
   await inShop((tx) => setUnitCosts(tx, key, [{ sku: 'sku-a', cost: '2.00' }], 'u1'))
   assert.deepEqual((await stockValue(db, key)).rows, [{ ...a, valueMinor: 2200, unknownUnits: 0 }])
+})
+
+test('an order from before the install is in no report, also when a later webhook brings it', async () => {
+  await sell([{ variantId: 'a', quantity: 1 }], { createdAt: '2025-12-31T23:59:59.000Z', currency: 'USD' }, false)
+  const { db } = database
+  const f = { ...all, from: '2025-01-01', currency: 'USD' }
+  const { revenueMinor, unknownUnits, currencies } = await sum(f)
+  assert.deepEqual([revenueMinor, unknownUnits, currencies], [0, 0, []])
+  const lists = [await byOrder(db, key, f, page), await byChannel(db, key, f), await byProduct(db, key, f, page)]
+  assert.deepEqual(lists, [[], [], []])
+})
+
+test('two shops with the same variants and orders stay apart', async () => {
+  const { db } = database
+  const fill = async (quantity: number) => {
+    next = 0
+    await buy('a', 10 * quantity, 1000 * quantity)
+    await sell([{ variantId: 'a', quantity }], { channelId: 'web', ...refund(100) })
+    await sell([{ variantId: 'a', quantity }], { cancelledAt: '2026-02-05T00:00:00.000Z' })
+    await add('a', -quantity, { type: 'damaged' })
+    await add('a', -quantity, { type: 'variant_removed', review: 'variant_removed' })
+  }
+  const reports = async () => [
+    await sum(),
+    await byOrder(db, key, all, page),
+    await byChannel(db, key, all),
+    await byProduct(db, key, all, page),
+    await stockValue(db, key),
+    await allMovements(db, key, all, page),
+  ]
+  await fill(1)
+  const alone = await reports()
+  key = { ...FIRST, shopId: 'other' }
+  await openShop()
+  await fill(2)
+  key = FIRST
+  assert.deepEqual(await reports(), alone)
 })
 
 test('all movements, the newest first, without readings that found no difference', async () => {
