@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { Button, Card, Form, Inline, Select, Stat, Text, TextField } from '@shopnex/app/ui'
+import { Button, Card, Disclosure, Disclosures, Form, Inline, Select, Stat, Text, TextField } from '@shopnex/app/ui'
 import { reasonsFor } from '../adjustments'
 import type { Movement } from '../ledger'
 import { text } from '../text'
@@ -74,9 +74,11 @@ export function VariantPage({
       <Card>
         <Stat label={t.onHand} value={onHand} />
       </Card>
-      <Card title={text.adjust.title}>
-        <AdjustForm item={item} named={named} canAdjust={canAdjust} />
-      </Card>
+      <Disclosures>
+        <Disclosure title={text.adjust.title}>
+          <AdjustForm item={item} named={named} canAdjust={canAdjust} />
+        </Disclosure>
+      </Disclosures>
       <Card title={t.history}>
         {rows.length === 0 ? (
           <Text tone="subdued">{t.empty}</Text>

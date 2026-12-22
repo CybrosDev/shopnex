@@ -14,6 +14,7 @@ export type Tab = (typeof TABS)[number]['id']
 // What the UI kit has no component for. Its variables, so that both themes work
 const styles = `
 .sx-page a:focus-visible, .inv-scroll:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.sx-nav .sx-nav-tab { text-decoration: none; }
 .inv-scroll { overflow-x: auto; }
 .inv-table { width: 100%; border-collapse: collapse; }
 .inv-table th, .inv-table td { padding: .625rem .75rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
