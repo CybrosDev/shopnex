@@ -192,6 +192,23 @@ describe('adjust-stock', () => {
     assert.equal(await stockOf(other), 5)
   })
 
+  test('a malformed variant id is a 400, and the nil id is a 404', async () => {
+    await assert.rejects(adjust('abc', 1), (e: any) => e.status === 400)
+    await assert.rejects(
+      adjust('00000000-0000-0000-0000-000000000000', 1),
+      (e: any) => e.code === 'NOT_FOUND' && e.message === 'Variant not found',
+    )
+  })
+
+  test('starting to track with a negative delta is INSUFFICIENT_STOCK with 0 available', async () => {
+    const v = await variant(null)
+    await assert.rejects(
+      adjust(v, -1, { startTracking: true }),
+      (e: any) => e.data.code === 'INSUFFICIENT_STOCK' && e.data.available === 0,
+    )
+    assert.equal(await stockOf(v), null)
+  })
+
   test('remembers 500 ids', async () => {
     const v = await variant(0)
     const seed = Array.from({ length: 500 }, (_, i) => ({ id: `old-${i}`, q: 0, at: 'x' }))

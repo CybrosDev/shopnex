@@ -31,7 +31,7 @@ const adjust = scoped('write_products')
   .route({ method: 'POST', path: '/admin/variants/{variantId}/adjust-stock' })
   .input(
     z.object({
-      variantId: z.string(),
+      variantId: z.uuid(),
       adjustmentId: z.uuid(),
       delta: z
         .number()
@@ -86,8 +86,9 @@ const adjust = scoped('write_products')
       if (!changed) {
         const [variant] = await tx.select({ q }).from(productVariants).where(mine)
         if (!variant) throw new ORPCError('NOT_FOUND', { message: 'Variant not found' })
-        if (variant.q === null) throw conflict('NOT_TRACKED', 'Stock is not tracked for this variant')
-        throw conflict('INSUFFICIENT_STOCK', 'Not enough stock', { available: variant.q })
+        if (variant.q === null && !input.startTracking)
+          throw conflict('NOT_TRACKED', 'Stock is not tracked for this variant')
+        throw conflict('INSUFFICIENT_STOCK', 'Not enough stock', { available: variant.q ?? 0 })
       }
 
       const at = new Date().toISOString()
