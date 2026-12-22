@@ -1,0 +1,249 @@
+// The app's tables, in its own Postgres schema. Every table has `instance` and `shop_id` (this app serves many shops of
+// many ShopNex instances) and every query filters on both. Money is integer minor units, quantities are integers.
+// `movements` is the ledger: rows are added, never changed in quantity or deleted. Change this file, then
+// `pnpm generate` writes the migration into ./drizzle; the app applies it on start.
+import { sql } from 'drizzle-orm'
+import {
+  bigint,
+  bigserial,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgSchema,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core'
+
+export const SCHEMA = 'app_inventory'
+const inventory = pgSchema(SCHEMA)
+
+export const MOVEMENT_TYPES = [
+  'opening',
+  'purchase',
+  'purchase_reversed',
+  'sale',
+  'sale_returned',
+  'damaged',
+  'lost',
+  'internal_use',
+  'found',
+  'recount',
+  'customer_return',
+  'store_edit',
+  'variant_removed',
+  'correction',
+  'unexplained',
+] as const
+export type MovementType = (typeof MOVEMENT_TYPES)[number]
+
+const at = (name: string) => timestamp(name, { withTimezone: true, precision: 3, mode: 'date' })
+const money = (name: string) => bigint(name, { mode: 'number' })
+const key = { instance: text().notNull(), shopId: text('shop_id').notNull() }
+const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(','))
+
+export const shops = inventory.table(
+  'shops',
+  {
+    ...key,
+    name: text(),
+    currency: text(),
+    syncState: text('sync_state').$type<'new' | 'syncing' | 'ready'>().notNull().default('new'),
+    syncedAt: at('synced_at'),
+    canAdjust: boolean('can_adjust').notNull().default(true),
+    nextPoNumber: integer('next_po_number').notNull().default(1),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.instance, t.shopId] })],
+)
+
+export const users = inventory.table(
+  'users',
+  { ...key, userId: text('user_id').notNull(), name: text().notNull() },
+  (t) => [primaryKey({ columns: [t.instance, t.shopId, t.userId] })],
+)
+
+export const locations = inventory.table(
+  'locations',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    ...key,
+    name: text().notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex('locations_default_key')
+      .on(t.instance, t.shopId)
+      .where(sql`${t.isDefault}`),
+  ],
+)
+
+export const variants = inventory.table(
+  'variants',
+  {
+    ...key,
+    variantId: text('variant_id').notNull(),
+    productId: text('product_id').notNull(),
+    productTitle: text('product_title').notNull(),
+    variantTitle: text('variant_title').notNull(),
+    sku: text(),
+    tracked: boolean().notNull().default(false),
+    liveQuantity: integer('live_quantity'),
+    removedAt: at('removed_at'),
+  },
+  (t) => [primaryKey({ columns: [t.instance, t.shopId, t.variantId] })],
+)
+
+export const movements = inventory.table(
+  'movements',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    seq: bigserial({ mode: 'number' }).notNull(),
+    ...key,
+    variantId: text('variant_id').notNull(),
+    locationId: uuid('location_id').notNull(),
+    quantity: integer().notNull(),
+    type: text().$type<MovementType>().notNull(),
+    note: text(),
+    // Where the movement came from (a webhook, an order line, a receipt…): a repeat of the same event adds nothing
+    source: text().notNull(),
+    // When the store says it happened, null for a movement made in this app
+    liveAt: at('live_at'),
+    recordedAt: at('recorded_at').notNull().defaultNow(),
+    // A reading of the live count (opening balance, recount) rather than a change
+    isReading: boolean('is_reading').notNull().default(false),
+    userId: text('user_id'),
+    orderId: text('order_id'),
+    orderLineId: text('order_line_id'),
+    eventId: text('event_id'),
+    correctsId: uuid('corrects_id'),
+    // What the units that came in cost, null when unknown
+    inCostMinor: money('in_cost_minor'),
+    currency: text(),
+    costed: boolean().notNull().default(false),
+    review: text().$type<'possible_overwrite' | 'variant_removed'>(),
+    resolution: text().$type<'restored' | 'kept' | 'carried' | 'written_off'>(),
+  },
+  (t) => [
+    unique('movements_source_key').on(t.instance, t.shopId, t.source),
+    index('movements_variant_idx').on(t.instance, t.shopId, t.variantId, t.seq),
+    index('movements_order_idx').on(t.instance, t.shopId, t.orderId),
+    check('movements_type_check', sql`${t.type} in (${list(MOVEMENT_TYPES)})`),
+    check('movements_review_check', sql`${t.review} in ('possible_overwrite','variant_removed')`),
+    check('movements_resolution_check', sql`${t.resolution} in ('restored','kept','carried','written_off')`),
+  ],
+)
+
+// A copy of the order, for margins. No customer data: no name, email, phone or address
+export const orders = inventory.table(
+  'orders',
+  {
+    ...key,
+    orderId: text('order_id').notNull(),
+    number: text().notNull(),
+    channelId: text('channel_id'),
+    channelName: text('channel_name'),
+    currency: text().notNull(),
+    placedAt: at('placed_at').notNull(),
+    createdEventAt: at('created_event_at'),
+    financialStatus: text('financial_status').notNull(),
+    cancelledAt: at('cancelled_at'),
+    cancelEventAt: at('cancel_event_at'),
+    totalMinor: money('total_minor').notNull(),
+    taxesIncluded: boolean('taxes_included').notNull().default(false),
+    taxLines: jsonb('tax_lines')
+      .$type<{ title: string; ratePercent: number; amountMinor: number }[]>()
+      .notNull()
+      .default([]),
+    refundedMinor: money('refunded_minor').notNull().default(0),
+    refundIds: text('refund_ids')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+  },
+  (t) => [primaryKey({ columns: [t.instance, t.shopId, t.orderId] })],
+)
+
+export const orderLines = inventory.table(
+  'order_lines',
+  {
+    ...key,
+    lineId: text('line_id').notNull(),
+    orderId: text('order_id').notNull(),
+    variantId: text('variant_id'),
+    productId: text('product_id'),
+    title: text().notNull(),
+    variantTitle: text('variant_title'),
+    sku: text(),
+    unitPriceMinor: money('unit_price_minor').notNull(),
+    quantity: integer().notNull(),
+    discountMinor: money('discount_minor').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.instance, t.shopId, t.lineId] }),
+    index('order_lines_order_idx').on(t.instance, t.shopId, t.orderId),
+  ],
+)
+
+// Webhooks as they arrive, unique by `webhook-id`, so a redelivery is ignored. The payload holds no customer data
+export const inbox = inventory.table(
+  'inbox',
+  {
+    ...key,
+    webhookId: text('webhook_id').notNull(),
+    type: text().notNull(),
+    payload: jsonb().notNull(),
+    eventAt: at('event_at').notNull(),
+    receivedAt: at('received_at').notNull().defaultNow(),
+    processedAt: at('processed_at'),
+    attempts: integer().notNull().default(0),
+    error: text(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.instance, t.shopId, t.webhookId] }),
+    index('inbox_unprocessed_idx')
+      .on(t.eventAt)
+      .where(sql`${t.processedAt} is null`),
+  ],
+)
+
+// Stock changes waiting to reach the store; `id` is the `adjustmentId` the store uses to ignore a repeat
+export const outbox = inventory.table(
+  'outbox',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    ...key,
+    variantId: text('variant_id').notNull(),
+    delta: integer().notNull(),
+    startTracking: boolean('start_tracking').notNull().default(false),
+    kind: text().$type<'adjustment' | 'receipt' | 'reversal' | 'restore'>().notNull(),
+    detail: jsonb().notNull().default({}),
+    movementId: uuid('movement_id'),
+    status: text().$type<'pending' | 'done' | 'refused'>().notNull().default('pending'),
+    refusal: text(),
+    attempts: integer().notNull().default(0),
+    nextAttemptAt: at('next_attempt_at').notNull().defaultNow(),
+    createdAt: at('created_at').notNull().defaultNow(),
+    userId: text('user_id'),
+  },
+  (t) => [index('outbox_due_idx').on(t.status, t.nextAttemptAt)],
+)
+
+// Live stock that differs from the ledger, for a variant
+export const drifts = inventory.table(
+  'drifts',
+  {
+    ...key,
+    variantId: text('variant_id').notNull(),
+    difference: integer().notNull(),
+    firstSeenAt: at('first_seen_at').notNull(),
+    lastSeenAt: at('last_seen_at').notNull(),
+    readAt: at('read_at'),
+  },
+  (t) => [primaryKey({ columns: [t.instance, t.shopId, t.variantId] })],
+)

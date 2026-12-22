@@ -1,0 +1,39 @@
+// Inventory for ShopNex: a bundled app on @shopnex/app. The store owns live stock; this app keeps the ledger of every
+// change, what the stock cost and where it went. Its data lives in a Postgres schema of its own (app_inventory) in the
+// database named by APP_DATABASE_URL: it never uses the store's DATABASE_URL.
+//
+//   GET  /            Embedded pages: overview, stock, settings (session token)
+//   GET  /nav.js      Moves between the pages with a fresh session token
+import { readFileSync } from 'node:fs'
+import { serve } from '@hono/node-server'
+import { createShopnexApp } from '@shopnex/app'
+import { openAppDatabase } from '@shopnex/app/store'
+import { buildApp } from './app'
+import { log } from './log'
+import { migrationsFolder } from './migrations'
+import { SCHEMA } from './schema'
+
+if (!process.env.APP_DATABASE_URL) {
+  log.error('APP_DATABASE_URL is not set: Inventory keeps its data in a database of its own')
+  process.exit(1)
+}
+
+// Public origin ShopNex, the admin (iframe) and staff reach this app at
+const APP_URL = (process.env.INVENTORY_APP_URL || 'http://localhost:5400').replace(/\/$/, '')
+// Listens on the URL's port unless the platform sets PORT (behind a proxy the public URL has none)
+const PORT = Number(process.env.PORT || new URL(APP_URL).port || 5400)
+
+const database = await openAppDatabase({ databaseUrl: process.env.APP_DATABASE_URL, schema: SCHEMA })
+await database.migrate(migrationsFolder())
+
+// Its identity is INVENTORY_APP_KEY (env only). ShopNex reads the public key from /.well-known/shopnex-app.json
+const shopnex = createShopnexApp({
+  icon: readFileSync(new URL('./icon.svg', import.meta.url), 'utf8'),
+  clientId: process.env.INVENTORY_CLIENT_ID,
+  appUrl: APP_URL,
+  appKey: process.env.INVENTORY_APP_KEY,
+})
+
+const app = buildApp({ shopnex, db: database.db, appUrl: APP_URL })
+
+serve({ fetch: app.fetch, port: PORT }, () => log.info('Inventory app on %s (port %d)', APP_URL, PORT))
