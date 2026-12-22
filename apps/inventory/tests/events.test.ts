@@ -9,6 +9,10 @@ import { movements, orderLines, orders, variants } from '../src/schema'
 import { testDatabase } from './db'
 import { order, product } from './fake-shop'
 
+// Ids of changes that this app asked for
+const A1 = '00000000-0000-4000-8000-0000000000a1'
+const A2 = '00000000-0000-4000-8000-0000000000a2'
+
 let database: Awaited<ReturnType<typeof testDatabase>>
 before(async () => void (database = await testDatabase()))
 beforeEach(() => database.reset())
@@ -397,10 +401,10 @@ test('a stale form save after a receipt is flagged', async () => {
 
 test('a stale form save is flagged also when the change it undid is heard of later', async () => {
   await open(10)
-  await receipt(30, null, 'outbox:a1')
+  await receipt(30, null, `outbox:${A1}`)
   await send(stock('edit', t(20), 10, -30))
   assert.deepEqual(await review('store_edit'), [null])
-  await send(stock('edit', t(10), 40, 30, { adjustmentId: 'a1' }))
+  await send(stock('edit', t(10), 40, 30, { adjustmentId: A1 }))
   assert.deepEqual(await review('store_edit'), ['possible_overwrite'])
   assert.equal(await bal(), 10)
 
@@ -565,7 +569,7 @@ test('our adjustment does not open a variant known only from a sale', async () =
   // 1 in stock, sold, then 5 added: that looks as if tracking started with the 5
   await send(
     stock('order', t(10), 0, -1),
-    stock('edit', t(20), 5, 5, { adjustmentId: 'a1' }),
+    stock('edit', t(20), 5, 5, { adjustmentId: A1 }),
     listing(t(0), { v1: 1 }, 'product.created'),
   )
   assert.deepEqual(await rows(), [
@@ -578,10 +582,10 @@ test('our adjustment does not open a variant known only from a sale', async () =
 test('our adjustment does not track a variant whose start and sales we have yet to hear of', async () => {
   await open(null)
   await withShop(database.db, key, (tx) =>
-    post(tx, key, { variantId: 'v1', quantity: 5, type: 'found', source: 'outbox:a1', liveAt: null }),
+    post(tx, key, { variantId: 'v1', quantity: 5, type: 'found', source: `outbox:${A1}`, liveAt: null }),
   )
   // Tracked from 1 since t(5), which we do not know
-  await send(stock('order', t(10), 0, -1), stock('edit', t(20), 5, 5, { adjustmentId: 'a1' }))
+  await send(stock('order', t(10), 0, -1), stock('edit', t(20), 5, 5, { adjustmentId: A1 }))
   assert.deepEqual([await bal(), (await row())!.tracked], [4, false])
   await send(stock('edit', t(5), 1, null))
   assert.deepEqual([await bal(), (await row())!.tracked], [5, true])
@@ -695,8 +699,8 @@ test('a recovered sale keeps its order when another sale is closer to it', async
 
 test('our own adjustment is dated, not posted again', async () => {
   await open(10)
-  await receipt(5, null, 'outbox:a1')
-  await send(stock('edit', t(10), 15, 5, { adjustmentId: 'a1' }), stock('edit', t(11), 16, 1, { adjustmentId: 'a2' }))
+  await receipt(5, null, `outbox:${A1}`)
+  await send(stock('edit', t(10), 15, 5, { adjustmentId: A1 }), stock('edit', t(11), 16, 1, { adjustmentId: A2 }))
   assert.deepEqual(await rows(), [
     ['opening', 10],
     ['purchase', 5],
@@ -707,8 +711,8 @@ test('our own adjustment is dated, not posted again', async () => {
 
 test('an adjustment that starts tracking', async () => {
   await open(null)
-  await receipt(5, null, 'outbox:a1')
-  await send(stock('edit', t(10), 5, 5, { adjustmentId: 'a1' }), stock('edit', t(20), 9, 4))
+  await receipt(5, null, `outbox:${A1}`)
+  await send(stock('edit', t(10), 5, 5, { adjustmentId: A1 }), stock('edit', t(20), 9, 4))
   assert.deepEqual(await rows(), [
     ['purchase', 5],
     ['store_edit', 4],
@@ -718,8 +722,8 @@ test('an adjustment that starts tracking', async () => {
 
 test('an adjustment heard of before the event that started tracking', async () => {
   await open(null)
-  await receipt(3, null, 'outbox:a1')
-  await send(stock('edit', t(20), 8, 3, { adjustmentId: 'a1' }), listing(t(10), { v1: 5 }))
+  await receipt(3, null, `outbox:${A1}`)
+  await send(stock('edit', t(20), 8, 3, { adjustmentId: A1 }), listing(t(10), { v1: 5 }))
   assert.equal(await bal(), 8)
 })
 
@@ -844,7 +848,7 @@ test('a stripped event does the same as the whole one', async () => {
     event('order.created', t(10.02), orderOf('o1', t(9.9), lines, more)),
     event('order.paid', t(11), orderOf('o1', t(9.9), lines, more)),
     stock('edit', t(20), 10, 2),
-    stock('edit', t(21), 13, 3, { adjustmentId: 'a1' }),
+    stock('edit', t(21), 13, 3, { adjustmentId: A1 }),
     listing(t(30), { v1: 13 }),
     stock('restock', t(50), 15, 2),
     event('order.cancelled', t(50.02), cancelled),
@@ -853,7 +857,7 @@ test('a stripped event does the same as the whole one', async () => {
   ]
   const result = async (list: StoreEvent[]) => {
     await database.reset()
-    await receipt(3, null, 'outbox:a1')
+    await receipt(3, null, `outbox:${A1}`)
     await send(...list)
     return [
       (await all()).map(({ id: _i, locationId: _l, recordedAt: _r, correctsId: _c, ...m }) => m),

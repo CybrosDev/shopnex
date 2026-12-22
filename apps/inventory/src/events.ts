@@ -5,6 +5,7 @@ import type { ShopKey, Tx } from './db'
 import { balanceAt, postEvent, postReading, setLive } from './ledger'
 import { matchNearest } from './matching'
 import { type StoreOrder, linkOrders, saveOrder } from './orders'
+import { finish } from './outbox'
 import { movements, orderLines, orders, variants } from './schema'
 import { text } from './text'
 
@@ -72,6 +73,8 @@ async function applyStock(tx: Tx, key: ShopKey, event: StoreEvent, data: StockEv
   const state = { sku: data.sku, liveQuantity: quantity, stateAt: at }
 
   if (data.adjustmentId) {
+    // Its answer may have been lost, or be on its way
+    await finish(tx, key, data.adjustmentId, { inventoryQuantity: quantity!, updatedAt: at })
     const [movement] = await tx
       .select({ id: movements.id })
       .from(movements)

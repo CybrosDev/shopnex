@@ -4,6 +4,7 @@ import { after, afterEach, before, beforeEach, test } from 'node:test'
 import type { ShopnexApp } from '@shopnex/app'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { Hono } from 'hono'
+import { adjust, resolveOverwrite } from '../src/adjustments'
 import { buildApp } from '../src/app'
 import { type ShopKey, withShop } from '../src/db'
 import { GIVE_UP_MS, SETTLE_MS, checkDrift } from '../src/drift'
@@ -17,6 +18,7 @@ import {
   drifts,
   layerAllocations,
   movements,
+  outbox,
   purchaseOrderLines,
   purchaseOrders,
   receipts,
@@ -303,10 +305,12 @@ test('reverse returns stock, cost and the order’s received count; refused once
 test('units sold while a reversal waits: the sale takes other stock, and the whole cost is taken back', async () => {
   const s = await ready({ stock: 0 })
   await s.receive(30)
-  s.hooks.failNext('before')
-  assert.deepEqual(await s.reverse(), { status: 'pending' })
-  // More arrives and 3 are sold, which the ledger takes from the oldest: the units that go back
+  const [line] = await s.states()
   await s.receive(20, { freightMinor: 2000 })
+  s.hooks.failNext('before')
+  const reversed = await reverseLine(database.db, s.shop, { receiptLineId: line!.id, userId })
+  assert.deepEqual(reversed, { status: 'pending' })
+  // 3 are sold, which the ledger takes from the oldest: the units that go back
   s.pass()
   s.sell([V, 3])
   await s.deliver()
@@ -321,6 +325,71 @@ test('units sold while a reversal waits: the sale takes other stock, and the who
     [17, 10_200],
   ])
   assert.deepEqual([s.stockOf(V), await s.ledger(), await s.order()], [17, 17, ['partly_received', 20]])
+})
+
+test('a webhook of our change stands for its lost answer: the change is done, once, and not sent again', async () => {
+  const s = await ready()
+  const requests = () => s.calls.filter((c) => c.path.includes(V)).length
+  const change = { variantId: V, quantity: -2, reason: 'damaged', userId } as const
+  const changes = [
+    () => adjust(database.db, s.shop, { ...change, requestId: randomUUID() }),
+    () => s.receive(30),
+    () => s.reverse(),
+  ]
+  const expected = [
+    [8, 'ordered', 0],
+    [38, 'partly_received', 30],
+    [8, 'ordered', 0],
+  ]
+  for (const [i, send] of changes.entries()) {
+    s.pass()
+    s.hooks.failNext('after')
+    await send()
+    await s.deliver()
+    const [units, ...order] = expected[i]!
+    assert.deepEqual([s.stockOf(V), await s.ledger(), await s.order()], [units, units, order])
+    assert.equal(await database.db.$count(outbox, eq(outbox.status, 'pending')), 0)
+    const [sent, entries] = [requests(), await database.db.$count(movements)]
+    await s.send()
+    assert.deepEqual([requests(), await database.db.$count(movements)], [sent, entries])
+  }
+  assert.equal((await s.states())[0]!.state, 'reversed')
+
+  // The webhook overtakes the answer
+  const { admin } = s.shop
+  const request = admin.fetch
+  admin.fetch = async (path, init) => {
+    const answer = await request(path, init)
+    await s.deliver()
+    return answer
+  }
+  s.pass()
+  assert.deepEqual(await changes[0]!(), { status: 'done' })
+  assert.deepEqual([s.stockOf(V), await s.ledger()], [6, 6])
+})
+
+test('a receipt that an old form undid and staff restored keeps its cost, and can be reversed', async () => {
+  const s = await ready()
+  await database.db.update(costLayers).set({ totalMinor: 3000, remainingMinor: 3000 })
+  await s.receive(30)
+  await s.deliver()
+  s.pass()
+  s.edit(V, 10)
+  await s.deliver()
+  const [edit] = await database.db.select().from(movements).where(eq(movements.review, 'possible_overwrite'))
+  s.pass()
+  assert.deepEqual(await resolveOverwrite(database.db, s.shop, edit!.id, 'restore', userId), { status: 'done' })
+  assert.deepEqual(await s.layers(), [
+    [10, 3000],
+    [30, 15_000],
+  ])
+  s.pass()
+  assert.deepEqual(await s.reverse(), { status: 'done' })
+  assert.deepEqual([s.stockOf(V), await s.ledger(), await s.order()], [10, 10, ['ordered', 0]])
+  assert.deepEqual(await s.layers(), [
+    [10, 3000],
+    [0, 0],
+  ])
 })
 
 test('a reversal that the store refuses leaves the line received, and says why', async () => {

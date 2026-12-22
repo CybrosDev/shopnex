@@ -177,26 +177,37 @@ async function costMovement(of: Of, m: Movement): Promise<void> {
   } else if (m.type === 'correction' && m.correctsId) units = await correct(of, m, m.correctsId)
   else if (m.type === 'purchase_reversed' && m.correctsId)
     units = await takeBack(of, m.id, await layersOf(of, [m.correctsId]), units)
+  else if (m.type === 'store_edit' && m.correctsId) {
+    // Staff undid an edit: its units go back to where they came from
+    const ids = (await withCorrections(of, m.correctsId)).map((g) => g.id)
+    units = m.quantity > 0 ? await giveBack(of, ids, units) : await takeBack(of, m.id, await layersOf(of, ids), units)
+  }
   if (units === 0) return
   if (m.quantity > 0) await addLayer(of, m, units)
   else await take(of, m.id, units)
 }
+
+/** A reading and its costed corrections */
+const withCorrections = ({ tx, key }: Of, readingId: string) =>
+  tx
+    .select({ id: movements.id, quantity: movements.quantity })
+    .from(movements)
+    .where(
+      and(
+        ofShop(movements, key),
+        or(
+          eq(movements.id, readingId),
+          and(eq(movements.correctsId, readingId), eq(movements.type, 'correction'), eq(movements.costed, true)),
+        ),
+      ),
+    )
 
 /**
  * Corrects a reading: what it brought in or took was more, or less, than it seemed. Its earlier corrections are undone
  * first, so that opposite ones cancel out. Returns how many units are left to bring in or take.
  */
 async function correct(of: Of, m: Movement, readingId: string): Promise<number> {
-  const { tx, key } = of
-  const group = await tx
-    .select({ id: movements.id, quantity: movements.quantity })
-    .from(movements)
-    .where(
-      and(
-        ofShop(movements, key),
-        or(eq(movements.id, readingId), and(eq(movements.correctsId, readingId), eq(movements.costed, true))),
-      ),
-    )
+  const group = await withCorrections(of, readingId)
   const ids = group.map((g) => g.id)
   const reading = group.find((g) => g.id === readingId)
   let units = Math.abs(m.quantity)
@@ -305,7 +316,7 @@ async function take(of: Of, movementId: string, units: number): Promise<void> {
 }
 
 /**
- * Takes the units of a purchase out again. Those sold from it meanwhile must have been other units, as these all went back:
+ * Takes the units of a purchase, or of an edit that staff undid, out again. Those sold from it meanwhile must have been other units, as these all went back:
  * who took them takes from the other stock instead. So the reversal costs what the purchase did. Returns as `allocate`.
  */
 async function takeBack(of: Of, movementId: string, layers: Layer[], units: number): Promise<number> {

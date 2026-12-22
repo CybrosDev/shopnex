@@ -116,7 +116,7 @@ export async function resolveOverwrite(
     const [late] = await tx
       .select({ quantity: sql`coalesce(sum(${movements.quantity}), 0)`.mapWith(Number) })
       .from(movements)
-      .where(and(ours, eq(movements.correctsId, movementId)))
+      .where(and(ours, eq(movements.correctsId, movementId), eq(movements.type, 'correction')))
     const delta = -(edit.quantity + late!.quantity)
     if (delta === 0) throw new InputError(text.review.settled)
     // The movement's id, so that a second click is the same change

@@ -167,7 +167,14 @@ async function readOverview(db: Db, key: ShopKey, names: Map<string, string>): P
   const corrections = db
     .select({ total: sql`coalesce(sum(${late.quantity}), 0)` })
     .from(late)
-    .where(and(eq(late.instance, key.instance), eq(late.shopId, key.shopId), eq(late.correctsId, movements.id)))
+    .where(
+      and(
+        eq(late.instance, key.instance),
+        eq(late.shopId, key.shopId),
+        eq(late.correctsId, movements.id),
+        eq(late.type, 'correction'),
+      ),
+    )
   const reviews = await db
     .select({
       id: movements.id,

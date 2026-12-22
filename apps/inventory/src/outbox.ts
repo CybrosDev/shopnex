@@ -1,8 +1,9 @@
 // Stock changes that the app asks of the store. A change is stored first and sent afterwards, outside any transaction,
 // so a crash or a lost answer loses nothing: it is sent again under the same id, which the store applies only once. The
-// ledger hears of it when the store has said yes, in the transaction that marks the change as done.
+// ledger hears of it when the store has said yes, in its answer or by its webhook, in the transaction that marks the change
+// as done. The store knows only the last 500 ids, so a change without an answer goes before all others.
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, isNull, lte } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, lte } from 'drizzle-orm'
 import type { ShopContext } from '@shopnex/app'
 import type { Adjustment } from './adjustments'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
@@ -103,7 +104,11 @@ export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Change, result: Re
     await markReversed(tx, key, purchaseId)
   },
   async restore(tx, key, row, result) {
-    await postChange(tx, key, row, result, { type: 'store_edit', note: text.notes.restored })
+    await postChange(tx, key, row, result, {
+      type: 'store_edit',
+      note: text.notes.restored,
+      correctsId: row.movementId!,
+    })
     await tx
       .update(movements)
       .set({ resolution: 'restored', resolvedBy: row.userId })
@@ -116,6 +121,17 @@ export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Change, result: Re
         ),
       )
   },
+}
+
+/** Records that the store applied a change. False when that was done before, or it is not one that waits for the store */
+export async function finish(tx: Tx, key: ShopKey, id: string, result: Result): Promise<boolean> {
+  const [row] = await tx
+    .update(outbox)
+    .set({ status: 'done' })
+    .where(and(ofRow(key, id), eq(outbox.status, 'pending')))
+    .returning()
+  if (row) await onDone[row.kind](tx, key, row, result)
+  return !!row
 }
 
 /** One request to the store's adjust-stock route (modules/api/src/getstore/adjust-stock.ts). Never throws */
@@ -179,9 +195,31 @@ function inTurn<T>(key: ShopKey, job: () => Promise<T>): Promise<T> {
   return run
 }
 
-/** Sends a stored change now, and records the answer. One that was answered before is not sent again */
+/**
+ * Sends a stored change now, and records the answer. One that was answered before is not sent again. Changes sent before
+ * without an answer go first, due or not, and hold this one back while they have none: see the top of this file.
+ */
 export const push = (db: Db, shop: ShopContext, id: string, now = new Date()): Promise<PushResult> =>
-  inTurn(shop, () => sendRow(db, shop, id, now))
+  inTurn(shop, async () => {
+    const unanswered = await db
+      .select({ id: outbox.id })
+      .from(outbox)
+      .where(
+        and(
+          eq(outbox.instance, shop.instance),
+          eq(outbox.shopId, shop.shopId),
+          eq(outbox.status, 'pending'),
+          gt(outbox.attempts, 0),
+        ),
+      )
+      .orderBy(asc(outbox.createdAt))
+    for (const earlier of unanswered) {
+      const result = await sendRow(db, shop, earlier.id, now)
+      if (earlier.id === id) return result
+      if (result.status === 'pending') return { status: 'pending' }
+    }
+    return sendRow(db, shop, id, now)
+  })
 
 async function sendRow(db: Db, shop: ShopContext, id: string, now: Date): Promise<PushResult> {
   const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
@@ -198,24 +236,27 @@ async function sendRow(db: Db, shop: ShopContext, id: string, now: Date): Promis
   }
   if (answer.status === 'refused') {
     const { refusal, available } = answer
-    await db
+    const refused = await db
       .update(outbox)
       .set({ status: 'refused', refusal })
       .where(and(ofRow(key, id), eq(outbox.status, 'pending')))
+      .returning({ id: outbox.id })
+    // Its webhook came meanwhile
+    if (refused.length === 0) return { status: 'done' }
     return { status: 'refused', refusal, ...(available !== undefined && { available }) }
   }
   const { result } = answer
-  await withShop(db, key, async (tx, { syncState }) => {
-    const [pending] = await tx
-      .update(outbox)
-      .set({ status: 'done' })
-      .where(and(ofRow(key, id), eq(outbox.status, 'pending')))
-      .returning({ id: outbox.id })
-    if (!pending) return
-    await onDone[row.kind](tx, key, row, result)
-    // The read of the products skips a variant with newer news than its own. The webhook, which waits for it, does this too
-    if (syncState === 'ready') await applyAdjusted(tx, key, variantId, result.inventoryQuantity, result.updatedAt)
-  })
+  try {
+    await withShop(db, key, async (tx, { syncState }) => {
+      if (!(await finish(tx, key, id, result))) return
+      // The read of the products skips a variant with newer news than its own. The webhook, which waits for it, does this too
+      if (syncState === 'ready') await applyAdjusted(tx, key, variantId, result.inventoryQuantity, result.updatedAt)
+    })
+  } catch (error) {
+    log.error({ err: error, ...key, id }, 'Stock change could not be recorded, will try again')
+    await postpone(db, key, row, now)
+    return { status: 'pending' }
+  }
   return { status: 'done' }
 }
 

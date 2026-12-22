@@ -142,6 +142,34 @@ test('an answer lost after the store applied it: the retry records it once', asy
   assert.deepEqual([entries.length, +entries[0]!.liveAt! < +store.clock.at], [1, true])
 })
 
+test('a change without an answer goes before all others, and holds them back until it has one', async () => {
+  const store = await ready(100)
+  const [lost, next] = [randomUUID(), randomUUID()]
+  store.hooks.failNext('after')
+  await damage(store, -1, lost)
+  // The store is down again: neither the timer nor staff get past it
+  let asked = 0
+  const { admin } = store.shop
+  const real = admin.fetch
+  admin.fetch = async (_path, init) => {
+    assert.equal(JSON.parse(String(init!.body)).adjustmentId, lost)
+    asked++
+    return new Response(null, { status: 503 })
+  }
+  assert.deepEqual(await damage(store, -1, next), { status: 'pending' })
+  await pushDue(database.db, async () => store.shop)
+  assert.equal(asked, 2)
+  admin.fetch = real
+  // `lost` is not due yet, the other is
+  const from = store.calls.length
+  await pushDue(database.db, async () => store.shop)
+  assert.deepEqual(
+    store.calls.slice(from).map((c) => c.body.adjustmentId),
+    [lost, next],
+  )
+  assert.deepEqual([store.stockOf(V), await store.ledger()], [98, 98])
+})
+
 test('anything but a clear answer is tried again after 5 s, 30 s, 2 min, then every 10 min', async () => {
   const store = await ready()
   const id = randomUUID()
@@ -172,7 +200,8 @@ test('its own webhook posts nothing, before or after the answer', async () => {
   store.hooks.failNext('after')
   await damage(store)
   await store.deliver()
-  assert.deepEqual([await store.ledger(), (await store.entries()).length], [8, 1])
+  // The answer was lost, but the webhook tells the same
+  assert.deepEqual([await store.ledger(), (await store.entries()).length], [6, 2])
   await pushDue(database.db, async () => store.shop, later(1))
   assert.deepEqual([await store.ledger(), (await store.entries()).length], [6, 2])
   assert.equal((await store.variant()).liveQuantity, 6)
