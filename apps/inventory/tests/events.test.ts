@@ -530,6 +530,51 @@ test('one variant save: the product event and the edit together open it once', a
   }
 })
 
+test('a sale or return of an unseen variant adds it, and product.deleted closes it', async () => {
+  for (const [reason, change] of [
+    ['order', -1],
+    ['restock', 1],
+  ] as const) {
+    await database.reset()
+    await send(stock(reason, t(10), 4, change))
+    const { productId, productTitle, variantTitle, sku, tracked, liveQuantity, stateAt } = (await row())!
+    assert.deepEqual(
+      [productId, productTitle, variantTitle, sku, tracked, liveQuantity, stateAt],
+      ['p1', '', '', 'SKU', false, null, null],
+    )
+    await send(event('product.deleted', t(20), { id: 'p1' }))
+    assert.deepEqual([await bal(), (await row())!.removedAt], [0, t(20)])
+  }
+})
+
+test('a variant known only from a sale opens as an unseen one does', async () => {
+  for (const [opened, at] of [
+    [stock('edit', t(5), 5, null), t(5)],
+    [stock('edit', t(20), 4, 1), t(20)],
+    [listing(t(5), { v1: 5 }, 'product.created'), t(5)],
+    [listing(t(20), { v1: 4 }), t(20)],
+  ] as const) {
+    await database.reset()
+    await send(stock('order', t(10), 4, -1), opened)
+    const opening = (await all()).find((m) => m.type === 'opening')
+    assert.deepEqual([await bal(), opening?.liveAt, (await row())!.tracked], [4, at, true])
+  }
+})
+
+test('our adjustment does not open a variant known only from a sale', async () => {
+  // 1 in stock, sold, then 5 added: that looks as if tracking started with the 5
+  await send(
+    stock('order', t(10), 0, -1),
+    stock('edit', t(20), 5, 5, { adjustmentId: 'a1' }),
+    listing(t(0), { v1: 1 }, 'product.created'),
+  )
+  assert.deepEqual(await rows(), [
+    ['opening', 1],
+    ['sale', -1],
+  ])
+  assert.equal((await row())!.tracked, true)
+})
+
 test('another quantity in a product event is left to the drift check', async () => {
   await open(10)
   await send(listing(t(10), { v1: 25 }, 'product.updated', 'Renamed'))

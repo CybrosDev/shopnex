@@ -319,6 +319,22 @@ test('a change made while uninstalled counts, also when a sale after it hides th
   assert.equal(await bal('v1'), fake.stockOf('v1'))
 })
 
+test('a read after a gap opens a variant known only from a sale', async () => {
+  const fake = storeAt(0)
+  await setUp(database.db, fake.shop, APP)
+  fake.products.push(goods('p', { v1: 4 }))
+  await receive(database.db, key, stockEvent('v1', t(5), 4, -1))
+  await processInbox(database.db)
+  uninstall(fake)
+  fake.clock.at = t(10)
+  await setUp(database.db, fake.shop, APP)
+  assert.deepEqual(await shown('v1'), [
+    ['sale', -1, null],
+    ['opening', 5, null],
+  ])
+  assert.deepEqual([(await theVariant('v1'))?.tracked, (await theVariant('v1'))?.liveQuantity], [true, 4])
+})
+
 test('a variant deleted while uninstalled is closed, for this shop only', async () => {
   const stock = { v1: 10, v2: 5 }
   const fake = storeAt(0, { products: [goods('p1', stock), goods('p2', { v3: 3 })] })

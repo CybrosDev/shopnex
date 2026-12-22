@@ -77,8 +77,9 @@ async function applyStock(tx: Tx, key: ShopKey, event: StoreEvent, data: StockEv
       .from(movements)
       .where(and(ofShop(key), eq(movements.source, `outbox:${data.adjustmentId}`)))
     if (movement) await setLive(tx, key, movement.id, at)
-    // An untracked variant starts from 0. Any other number means that we have yet to hear of the start
-    if (row && isCurrent(row, at) && (row.tracked || quantity === data.change))
+    // An untracked variant starts from 0. Any other number means that we have yet to hear of the start, and so does a
+    // variant known only from a sale, which has no state
+    if (row && isCurrent(row, at) && (row.tracked || (row.stateAt && quantity === data.change)))
       await setVariant(tx, key, variantId, { ...state, tracked: true })
   } else if (data.reason === 'edit') {
     await applyEdit(tx, key, row, data, at, source)
@@ -93,6 +94,16 @@ async function applyStock(tx: Tx, key: ShopKey, event: StoreEvent, data: StockEv
         eventId: event.id,
       })
     else await applySale(tx, key, event, variantId, data.change!, at)
+    // Every movement has a variant to show. Without a state, so any product event or edit still counts as newer
+    if (!row)
+      await tx.insert(variants).values({
+        ...key,
+        variantId,
+        productId: data.productId,
+        productTitle: '',
+        variantTitle: '',
+        sku: data.sku,
+      })
     // Tracking starts with an edit or a product event, which may still be on its way: it brings the opening balance
     if (row?.tracked && isCurrent(row, at)) await setVariant(tx, key, variantId, state)
     await linkOrders(tx, key, [variantId])
@@ -159,7 +170,7 @@ async function applyEdit(
   if (!current) return
   const state = { sku: data.sku, tracked: quantity !== null, liveQuantity: quantity, removedAt: null, stateAt: at }
   if (row) await setVariant(tx, key, variantId, state)
-  // The next product event or sync fills in the titles
+  // The next product event, sync or stock check fills in the titles
   else
     await tx
       .insert(variants)

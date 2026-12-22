@@ -23,9 +23,9 @@ const generator = (seed: number) => (below: number) => {
 }
 
 const STEPS = 300
-// AGREEMENT_SEEDS=1-200 runs others. Not every seed passes yet: a sale of a variant that is gone from the store, or not
-// tracked in it, stays in the ledger when we never heard that the variant was there or tracked (seeds 17 and 132)
-const [first, last] = (process.env.AGREEMENT_SEEDS ?? '1-2').split('-').map(Number) as [number, number]
+// AGREEMENT_SEEDS=1-200 runs others. In 17 a variant is known only from its sales, in 132 it is tracked on neither side
+const range = process.env.AGREEMENT_SEEDS?.split('-').map(Number)
+const seeds = range ? Array.from({ length: range[1]! - range[0]! + 1 }, (_, i) => range[0]! + i) : [1, 17, 132]
 
 /** 300 random steps of a store whose webhooks come late, in any order, twice or not at all */
 async function run(seed: number): Promise<string[]> {
@@ -151,7 +151,7 @@ async function run(seed: number): Promise<string[]> {
 
 test('after a check past 26 hours, every balance is what the store has', async () => {
   const failed: string[] = []
-  for (let seed = first; seed <= last; seed++) {
+  for (const seed of seeds) {
     const wrong = await run(seed)
     if (wrong.length > 0) failed.push(`seed ${seed}: ${wrong.join('\n')}`)
   }

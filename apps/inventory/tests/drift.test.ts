@@ -401,6 +401,66 @@ test('a product deleted before the app heard of it, and then created, is closed'
   assert.equal(await s.bal('v1'), 10)
 })
 
+test('a variant known only from its sale, and gone, is closed', async () => {
+  const s = await open({ v1: 10 })
+  const lost = s.during(100, () => s.create('p2', { v2: 5 }))
+  await s.deliver(...s.during(200, () => s.sell(['v2', 1])))
+  s.during(300, () => s.remove('p2'))
+  assert.equal(await s.bal('v2'), -1)
+  await s.check(HOUR)
+  const closed = [
+    ['sale', -1],
+    ['variant_removed', 1],
+  ]
+  assert.deepEqual(await s.rows('v2'), closed)
+  assert.deepEqual([(await s.variant('v2'))?.productId, (await s.variant('v2'))?.removedAt], ['p2', t(HOUR)])
+  await s.check(2 * HOUR)
+  assert.deepEqual(await s.rows('v2'), closed)
+  await s.deliver(...lost)
+  assert.equal(await s.bal('v2'), 0)
+  assert.equal((await s.variant('v2'))?.productTitle, 'Product p2')
+  await s.check(3 * HOUR)
+  assert.equal(await s.bal('v2'), 0)
+})
+
+test('a sale of a variant that is tracked on neither side is closed', async () => {
+  const s = await open({ v1: null })
+  const started = s.during(100, () => s.edit('v1', 5))
+  await s.deliver(...s.during(200, () => s.sell(['v1', 1])))
+  const stopped = s.during(300, () => s.edit('v1', null))
+  assert.equal(await s.bal(), -1)
+  await s.check(HOUR)
+  const closed = [
+    ['sale', -1],
+    ['store_edit', 1],
+  ]
+  assert.deepEqual(await s.rows(), closed)
+  await s.check(2 * HOUR)
+  assert.deepEqual(await s.rows(), closed)
+  for (const event of [...started, ...stopped]) {
+    await s.deliver(event)
+    assert.equal(await s.bal(), 0, event.type)
+    assert.equal((await s.variant())?.tracked, false, event.type)
+  }
+  await s.check(3 * HOUR)
+  assert.equal(await s.bal(), 0)
+})
+
+test('a closed variant with a sale that came after its removal is closed again', async () => {
+  const s = await open({ v1: 10 })
+  // An older list of the product, from before v2 was in it, closes v2 when only its sale is known
+  const older = s.during(100, () => s.setStock('v1', 10, 'product.updated'))
+  s.during(200, () => s.replace('v1', 'v2', 5))
+  await s.deliver(...s.during(300, () => s.sell(['v2', 1])), ...older)
+  assert.deepEqual([(await s.variant('v2'))?.removedAt, await s.bal('v2')], [older[0]!.at, -1])
+  await s.deliver(...s.during(400, () => s.remove('p1')))
+  await s.check(HOUR)
+  assert.equal(await s.bal('v2'), 0)
+  const count = (await s.all('v2')).length
+  await s.check(2 * HOUR)
+  assert.equal((await s.all('v2')).length, count)
+})
+
 test('a sale on the wrong side of a reading because of the clocks', async () => {
   const correct = async (s: Awaited<ReturnType<typeof open>>, from: number) => {
     await s.check(from)

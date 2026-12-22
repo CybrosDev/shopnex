@@ -88,8 +88,12 @@ async function compare(tx: Tx, key: ShopKey, check: Check, { readAt, items }: Re
     const { id: variantId, inventoryQuantity: liveQuantity } = variant
     const row = rows.get(variantId)
     if (isWaiting(variantId, product.id) || (row?.stateAt && row.stateAt > readAt)) continue
+    const balance = balances.get(variantId) ?? 0
+    // Not tracked in the store, so nothing may be left here, also when we never heard that it was tracked
+    const stops = liveQuantity === null && (row?.tracked || balance !== 0)
     const changed =
       !row ||
+      stops ||
       row.removedAt !== null ||
       row.liveQuantity !== liveQuantity ||
       row.tracked !== (liveQuantity !== null) ||
@@ -100,7 +104,7 @@ async function compare(tx: Tx, key: ShopKey, check: Check, { readAt, items }: Re
 
     const reading = { variantId, readAt, source: `check:${check.id}:${variantId}` }
     if (liveQuantity === null) {
-      if (!row?.tracked) continue
+      if (!stops) continue
       await stopTracking(tx, key, variantId, readAt, reading.source)
       await reviewReadings(tx, key, variantId, readAt)
       continue
@@ -112,7 +116,7 @@ async function compare(tx: Tx, key: ShopKey, check: Check, { readAt, items }: Re
       continue
     }
 
-    const difference = liveQuantity - (balances.get(variantId) ?? 0)
+    const difference = liveQuantity - balance
     const before = earlier.get(variantId)
     if (difference === 0) {
       // No reading: it would be one per variant per hour
@@ -206,26 +210,31 @@ async function recoverSales(tx: Tx, key: ShopKey, variantId: string, missing: nu
   return true
 }
 
-/** Closes the variants that a complete read did not find, and drops the differences of those no longer tracked */
+/**
+ * Closes the variants that a complete read did not find, also those closed before that have units again: a sale came later
+ * than the removal. Drops the differences of variants no longer tracked.
+ */
 async function closeMissing(tx: Tx, key: ShopKey, check: Check, reads: Read[]): Promise<void> {
   const found = new Set(reads.flatMap((r) => r.items.map((i) => i.variant.id)))
   // One that is newer than the first page may have been created while the others were read, and be on none
   const since = new Date(+reads[0]!.readAt - CLOCK_TOLERANCE_MS)
   const { readAt } = reads.at(-1)!
   const known = await tx
-    .select({ id: variants.variantId, productId: variants.productId })
+    .select({ id: variants.variantId, productId: variants.productId, removedAt: variants.removedAt })
     .from(variants)
-    .where(
-      and(
-        ofShop(variants, key),
-        isNull(variants.removedAt),
-        or(isNull(variants.stateAt), lte(variants.stateAt, since)),
-      ),
-    )
+    .where(and(ofShop(variants, key), or(isNull(variants.stateAt), lte(variants.stateAt, since))))
   const isWaiting = await waiting(tx, key, check.now)
-  for (const { id, productId } of known)
-    if (!found.has(id) && !isWaiting(id, productId))
-      await applyRemovedVariant(tx, key, id, readAt, `check:${check.id}:${id}`)
+  const missing = known.filter((v) => !found.has(v.id) && !isWaiting(v.id, v.productId))
+  const closed = missing.filter((v) => v.removedAt).map((v) => v.id)
+  const balances = closed.length > 0 ? await balancesAt(tx, key, closed, readAt) : new Map<string, number>()
+  for (const { id: variantId, removedAt } of missing) {
+    const source = `check:${check.id}:${variantId}`
+    if (!removedAt) await applyRemovedVariant(tx, key, variantId, readAt, source)
+    else if (balances.get(variantId)) {
+      await postReading(tx, key, { variantId, liveQuantity: 0, readAt, type: 'variant_removed', source })
+      await reviewReadings(tx, key, variantId, readAt)
+    }
+  }
   await tx.delete(drifts).where(
     and(
       ofShop(drifts, key),
