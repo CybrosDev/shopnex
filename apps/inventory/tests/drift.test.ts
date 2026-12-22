@@ -18,6 +18,7 @@ before(async () => void (database = await testDatabase()))
 beforeEach(() => database.reset())
 after(() => database.close())
 
+type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any -- the store's loosely typed JSON
 const t = (seconds: number) => new Date(Date.UTC(2026, 0, 1) + seconds * 1000)
 const APP = 'https://inventory.example.com'
 const MINUTE = 60
@@ -291,6 +292,44 @@ test('orders from before the last reading are not fetched', async () => {
   const asked = s.calls.map((c) => c.path).filter((path) => path.startsWith('/orders/'))
   assert.deepEqual(asked.sort(), [5, 6].map((i) => `/orders/${s.orders[i]!.id}`).sort())
   assert.deepEqual([await s.bal('v1'), await s.bal('v2')], [8, 8])
+})
+
+test('after a gap, what changed of known orders is read again once, unless we have newer news', async () => {
+  const s = await open({ v1: 10 })
+  for (let i = 0; i < 3; i++) await s.deliver(...s.during(100 + i, () => s.sell(['v1', 1])))
+  const [refunded, cancelled, newer] = s.orders as [Row, Row, Row]
+  const lost = [
+    { id: 'r1', kind: 'refund', status: 'success', amountCents: 300 },
+    { id: 'r2', kind: 'refund', status: 'pending', amountCents: 500 },
+  ]
+  for (const o of [refunded, newer])
+    Object.assign(o, { financialStatus: 'partially_refunded', transactions: lost, updatedAt: t(200).toISOString() })
+  s.during(200, () => s.cancel(cancelled, false))
+  await database.db
+    .update(orders)
+    .set({ stateAt: t(300) })
+    .where(eq(orders.orderId, newer.id))
+  await s.check(HOUR)
+  const state = async () =>
+    (await database.db.select().from(orders).orderBy(asc(orders.placedAt))).map((o) => [
+      o.financialStatus,
+      o.refundedMinor,
+      o.cancelledAt !== null,
+    ])
+  const before = ['paid', 0, false]
+  assert.deepEqual(await state(), [before, before, before], 'no gap')
+
+  // The products were read again since the last check
+  await database.db.update(shops).set({ createdAt: t(0), checkedAt: t(HOUR), syncedAt: t(2 * HOUR) })
+  s.calls.length = 0
+  await s.check(2 * HOUR)
+  assert.deepEqual(await state(), [['partially_refunded', 300, false], ['paid', 0, true], before])
+  await s.check(3 * HOUR)
+  assert.equal(s.calls.filter((c) => c.path.startsWith('/orders?')).length, 1)
+  // Its event, late after all, does not count twice
+  const data = { ...refunded, refund: { id: 'r1', amountCents: 300 } }
+  await s.deliver({ id: 'wh-late', type: 'order.refunded', at: t(200), data })
+  assert.equal((await state())[0]![1], 300)
 })
 
 /** Makes requests for some orders, or for the list, fail */

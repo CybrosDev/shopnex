@@ -36,6 +36,13 @@
       "when": 1797945885097,
       "tag": "0004_cold_vertigo",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797966349037,
+      "tag": "0005_sudden_vanisher",
+      "breakpoints": true
     }
   ]
 }

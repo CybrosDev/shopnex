@@ -143,6 +143,8 @@ export const movements = inventory.table(
     review: text().$type<'possible_overwrite' | 'variant_removed'>(),
     resolution: text().$type<'restored' | 'kept' | 'carried' | 'written_off'>(),
     resolvedBy: text('resolved_by'),
+    // Null when it was settled before this was kept
+    resolvedAt: at('resolved_at'),
   },
   (t) => [
     unique('movements_source_key').on(t.instance, t.shopId, t.source),

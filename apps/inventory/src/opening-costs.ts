@@ -304,7 +304,10 @@ export async function carryOver(
   }
   const given = known - left
   if (given === units)
-    await tx.update(movements).set({ resolution: 'carried', resolvedBy: userId }).where(openRemoval(key, movementId))
+    await tx
+      .update(movements)
+      .set({ resolution: 'carried', resolvedBy: userId, resolvedAt: new Date() })
+      .where(openRemoval(key, movementId))
   return { units: given }
 }
 
@@ -312,7 +315,7 @@ export async function carryOver(
 export async function writeOff(tx: Tx, key: ShopKey, movementId: string, userId: string): Promise<boolean> {
   const settled = await tx
     .update(movements)
-    .set({ resolution: 'written_off', resolvedBy: userId })
+    .set({ resolution: 'written_off', resolvedBy: userId, resolvedAt: new Date() })
     .where(openRemoval(key, movementId))
     .returning({ id: movements.id })
   if (settled.length > 0) return true

@@ -46,6 +46,7 @@ export const checkDrift = (db: Db, shop: ShopContext, now = new Date()): Promise
 async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
   const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
   const check: Check = { id: randomUUID(), now, orders: 'not read' }
+  const startedAt = new Date()
   const reads: Read[] = []
   for await (const { readAt, products } of readProducts(shop))
     reads.push({
@@ -62,12 +63,15 @@ async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
     }
   await whenReady(db, key, (tx) => closeMissing(tx, key, check, reads))
 
+  // Not the time now: when the products were read again meanwhile, the next check must see that
   const done = () =>
-    whenReady(db, key, (tx) => tx.update(shops).set({ checkedAt: new Date() }).where(ofShop(shops, key)))
-  if (unsettled.length === 0) return void (await done())
+    whenReady(db, key, (tx) => tx.update(shops).set({ checkedAt: startedAt }).where(ofShop(shops, key)))
+  const missedSince = await gapSince(db, key)
+  if (unsettled.length === 0 && !missedSince) return void (await done())
   let failure: unknown
   try {
-    await fetchOrders(db, shop, key, await ordersSince(db, key, now, unsettled))
+    const since = await ordersSince(db, key, now, unsettled)
+    await fetchOrders(db, shop, key, missedSince && missedSince < since ? missedSince : since)
     check.orders = 'read'
   } catch (error) {
     failure = error
@@ -295,24 +299,38 @@ async function ordersSince(db: Db, key: ShopKey, now: Date, reads: Read[]): Prom
   return new Date(Math.max(+oldest, +now - ORDERS_MS))
 }
 
-/** Adds the orders since then that we never heard of. Throws when the list cannot be read; an order that cannot is left out */
+/**
+ * When the products were read again since the last complete check, events were missed: orders may have been paid, refunded
+ * or cancelled without us. Gives the time from which to read them again.
+ */
+async function gapSince(db: Db, key: ShopKey): Promise<Date | undefined> {
+  const [shop] = await db.select().from(shops).where(ofShop(shops, key))
+  if (!shop?.checkedAt || !shop.syncedAt || shop.syncedAt <= shop.checkedAt) return undefined
+  // ponytail: an older order that changed in the gap keeps its old state, go further back if that shows in the profit
+  return new Date(Math.max(+shop.checkedAt - ORDERS_MS, +shop.createdAt))
+}
+
+/**
+ * Adds the orders since then that we never heard of, and brings those that changed since our copy up to date. Throws when
+ * the list cannot be read; an order that cannot is left out
+ */
 async function fetchOrders(db: Db, shop: ShopContext, key: ShopKey, since: Date): Promise<void> {
   const { api } = shop.admin
-  const recent = new Set<string>()
+  const recent = new Map<string, Date>()
   // Newest first
   for (let offset = 0; ; offset += PAGE) {
     const { items } = await api.get('/orders', { params: { query: { limit: PAGE, offset } } })
     const inTime = items.filter((o) => new Date(o.createdAt) >= since)
-    for (const { id } of inTime) recent.add(id)
+    for (const { id, updatedAt } of inTime) recent.set(id, new Date(updatedAt))
     if (inTime.length < PAGE) break
   }
   if (recent.size === 0) return
   const known = await db
-    .select({ id: orders.orderId })
+    .select({ id: orders.orderId, stateAt: orders.stateAt })
     .from(orders)
-    .where(and(ofShop(orders, key), inArray(orders.orderId, [...recent])))
-  for (const { id } of known) recent.delete(id)
-  for (const id of recent)
+    .where(and(ofShop(orders, key), inArray(orders.orderId, [...recent.keys()])))
+  for (const { id, stateAt } of known) if (stateAt && stateAt >= recent.get(id)!) recent.delete(id)
+  for (const id of recent.keys())
     try {
       const order = (await api.get('/orders/{id}', { params: { path: { id } } })) as StoreOrder
       await whenReady(db, key, async (tx) => {

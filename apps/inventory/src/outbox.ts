@@ -114,7 +114,7 @@ export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Change, result: Re
     })
     await tx
       .update(movements)
-      .set({ resolution: 'restored', resolvedBy: row.userId })
+      .set({ resolution: 'restored', resolvedBy: row.userId, resolvedAt: new Date() })
       .where(
         and(
           eq(movements.instance, key.instance),

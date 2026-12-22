@@ -107,7 +107,7 @@ export async function resolveOverwrite(
       if ((await tx.$count(outbox, sending)) > 0) throw new InputError(text.review.restoring)
       await tx
         .update(movements)
-        .set({ resolution: 'kept', resolvedBy: userId })
+        .set({ resolution: 'kept', resolvedBy: userId, resolvedAt: new Date() })
         .where(and(ours, eq(movements.id, movementId)))
       return null
     }

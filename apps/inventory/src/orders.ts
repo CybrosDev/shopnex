@@ -31,6 +31,8 @@ export type StoreOrder = {
     quantity: number
     discountCents: number
   }[]
+  /** Not in what we keep of a webhook */
+  transactions?: { id: string; kind: string; status: string; amountCents: number }[]
 }
 
 const ofShop = (table: typeof orders | typeof orderLines | typeof movements, key: ShopKey) =>
@@ -47,6 +49,8 @@ export async function saveOrder(
   order: StoreOrder,
   at: { createdEventAt?: Date; cancelEventAt?: Date; stateAt?: Date },
 ): Promise<void> {
+  // All of them, so they replace what the events told
+  const refunds = order.transactions?.filter((t) => t.kind === 'refund' && t.status === 'success')
   const state = {
     number: String(order.orderNumber),
     channelId: order.channelId,
@@ -56,6 +60,10 @@ export async function saveOrder(
     taxesIncluded: order.taxesIncluded,
     taxLines: order.taxLines.map((t) => ({ title: t.title, ratePercent: t.ratePercent, amountMinor: t.amountCents })),
     stateAt: at.stateAt ?? new Date(order.updatedAt),
+    ...(refunds && {
+      refundedMinor: refunds.reduce((sum, t) => sum + t.amountCents, 0),
+      refundIds: refunds.map((t) => t.id),
+    }),
   }
   if (at.createdEventAt) await unlinkGuess(tx, key, order.id)
   await tx
