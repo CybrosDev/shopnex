@@ -18,7 +18,8 @@ stop the old container before it starts the new one (a Compose redeploy does).
 In the store's admin: Apps → Register app.
 
 - App URL: the public https address of this app (the same value as `INVENTORY_APP_URL`).
-- Scopes: `write_products`, `read_orders`, `read_publications`.
+- Permissions: Products "Read and write", Orders "Read" (`write_products`, `read_orders`).
+  Optional: `read_publications` shows the sales channel next to an order. The form does not offer it, only the API does.
 - Redirect URLs: none.
 
 Registering gives a client id and a private key. They are `INVENTORY_CLIENT_ID` and `INVENTORY_APP_KEY`.

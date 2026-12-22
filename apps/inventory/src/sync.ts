@@ -108,7 +108,11 @@ async function sync(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
 
   const [{ name, currency }, channels, canAdjust] = await Promise.all([
     shop.admin.api.get('/shop'),
-    shop.admin.api.get('/channels'),
+    // Only for their names in the history. The store's form for registering an app cannot grant `read_publications`
+    shop.admin.api.get('/channels').catch((error: unknown) => {
+      if (error instanceof ShopnexError && error.status === 403) return []
+      throw error
+    }),
     probeAdjust(shop),
   ])
   const runId = await withShop(db, key, async (tx, row) => {

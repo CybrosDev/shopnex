@@ -88,6 +88,8 @@ export type FakeShopOptions = {
   products?: Row[]
   orders?: Row[]
   channels?: Row[]
+  /** The app was registered without `read_publications`: the store refuses it the channels */
+  channelsRefused?: boolean
   /** The store's clock: the `date` header of product pages, the time of adjustments and of subscriptions */
   now?: () => Date
   /** Called after adjust-stock changed a variant, for the webhook that the store sends then */
@@ -173,6 +175,8 @@ export function fakeShop(opts: FakeShopOptions = {}) {
     if (method === 'GET' && path === '/orders') return page(orders, url.searchParams, listed)
     if (method === 'GET' && resource === 'orders' && id && !action)
       return orders.find((o) => o.id === id) ? { status: 200, body: orders.find((o) => o.id === id) } : found('Order')
+    if (path === '/channels' && opts.channelsRefused)
+      return { status: 403, body: { code: 'FORBIDDEN', status: 403, message: 'Missing scope' } }
     if (method === 'GET' && path === '/channels') return { status: 200, body: channels }
     // Newest first, like the store's
     const own = webhooks.filter((w) => !w.staff).reverse()

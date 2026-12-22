@@ -149,6 +149,13 @@ test('subscribes before the first page is read, and saves the shop', async () =>
   assert.deepEqual((await theShop())?.channels, { c1: 'Web', c2: 'Till', c3: 'Market' })
 })
 
+test('an app that may not read the channels is set up without their names', async () => {
+  const fake = fakeShop({ products: [goods('p1', { v1: 10 })], channelsRefused: true })
+  await setUp(database.db, fake.shop, APP)
+  const shop = await theShop()
+  assert.deepEqual([shop?.syncState, shop?.channels], ['ready', {}])
+})
+
 test('install and first page load together set up once', async () => {
   const fake = fakeShop({ products: many(3) })
   await Promise.all([setUp(database.db, fake.shop, APP), setUp(database.db, fake.shop, APP)])
