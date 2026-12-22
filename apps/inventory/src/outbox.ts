@@ -31,7 +31,7 @@ type Answer =
 const RETRY_SECONDS = [5, 30, 120, 600]
 const NO_VARIANT = '00000000-0000-0000-0000-000000000000'
 
-const ofRow = (key: ShopKey, id: string) =>
+export const ofRow = (key: ShopKey, id: string) =>
   and(eq(outbox.instance, key.instance), eq(outbox.shopId, key.shopId), eq(outbox.id, id))
 
 /** Stores a change to send. The same id twice does nothing, unless the store refused it: then it is queued as given now */

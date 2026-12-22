@@ -4,7 +4,7 @@ import type { ShopContext } from '@shopnex/app'
 import { type Db, type ShopKey, withShop } from './db'
 import { InputError } from './input'
 import type { AdjustReason } from './ledger'
-import { type PushResult, enqueue, push } from './outbox'
+import { type PushResult, enqueue, ofRow, push } from './outbox'
 import { movements, outbox } from './schema'
 import { text } from './text'
 
@@ -39,6 +39,14 @@ export async function adjust(
   await withShop(db, key, async (tx, { canAdjust }) => {
     if (!canAdjust) throw new InputError(text.adjust.unavailable)
     await enqueue(tx, key, { id, variantId, delta, kind: 'adjustment', detail: { type: reason, note }, userId })
+    // A form sent again with other values: the first ones stand, so it must not look as if these were applied
+    const [row] = await tx.select().from(outbox).where(ofRow(key, id))
+    const same =
+      row?.kind === 'adjustment' &&
+      row.variantId === variantId &&
+      row.delta === delta &&
+      (row.detail as { type?: string }).type === reason
+    if (!same) throw new InputError(text.adjust.alreadySent)
   })
   return push(db, shop, id)
 }
@@ -67,12 +75,7 @@ export async function resolveOverwrite(
     if (edit.resolution) throw new InputError(text.review.settled)
 
     if (action === 'keep') {
-      const sending = and(
-        eq(outbox.instance, key.instance),
-        eq(outbox.shopId, key.shopId),
-        eq(outbox.id, movementId),
-        eq(outbox.status, 'pending'),
-      )
+      const sending = and(ofRow(key, movementId), eq(outbox.status, 'pending'))
       if ((await tx.$count(outbox, sending)) > 0) throw new InputError(text.review.restoring)
       await tx
         .update(movements)

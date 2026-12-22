@@ -3,8 +3,8 @@ import { parseMoney } from '@shopnex/storefront-sdk/money'
 import { text } from './text'
 
 const MAX_QUANTITY = 1_000_000
-/** Commas between thousands only: "1,2" is a decimal in much of the world */
-const GROUPED = /^-?\d{1,3}(,\d{3})+(\.\d*)?$/
+/** Commas between thousands only: "1,2" and "0,500" are decimals in much of the world */
+const GROUPED = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/
 
 /** What was asked for cannot be done. The message is for staff */
 export class InputError extends Error {

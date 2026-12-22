@@ -9,6 +9,7 @@ import { balance } from '../src/ledger'
 import { push, pushDue } from '../src/outbox'
 import { movements, outbox, shops, variants } from '../src/schema'
 import { setUp } from '../src/sync'
+import { text } from '../src/text'
 import { testDatabase } from './db'
 import { product } from './fake-shop'
 import { liveStore } from './live-store'
@@ -81,6 +82,25 @@ test('the same requestId twice changes stock once', async () => {
   const both = await Promise.all([damage(store, -2, requestId), damage(store, -2, requestId)])
   assert.deepEqual(both, [{ status: 'done' }, { status: 'done' }])
   assert.deepEqual([store.stockOf(V), await store.ledger(), requests(store)], [8, 8, 1])
+})
+
+test('a requestId sent again with other values is refused, whether the first was done or is pending', async () => {
+  const store = await ready()
+  const other = { name: 'InputError', message: text.adjust.alreadySent }
+  const change = { variantId: V, quantity: -2, reason: 'damaged', userId } as const
+  for (const status of ['done', 'pending']) {
+    if (status === 'pending') store.hooks.failNext('before')
+    const requestId = randomUUID()
+    assert.equal((await damage(store, -2, requestId)).status, status)
+    const stock = store.stockOf(V)
+    for (const changed of [{ quantity: -3 }, { reason: 'lost' as const }, { variantId: randomUUID() }])
+      await assert.rejects(adjust(database.db, store.shop, { ...change, requestId, ...changed }), other)
+    const otherShop = { ...store.shop, shopId: 'other' }
+    await assert.rejects(adjust(database.db, otherShop, { ...change, requestId }), other)
+    assert.equal(store.stockOf(V), stock)
+    assert.deepEqual(await damage(store, -2, requestId), { status: 'done' })
+  }
+  assert.deepEqual([store.stockOf(V), await store.ledger()], [6, 6])
 })
 
 test('refused below zero: nothing in the ledger, refusal INSUFFICIENT_STOCK', async () => {

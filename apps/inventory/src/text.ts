@@ -37,6 +37,7 @@ export const text = {
     unknownReason: 'Choose a reason.',
     onlyReduces: 'This reason can only reduce stock.',
     onlyAdds: 'This reason can only add stock.',
+    alreadySent: 'This form was already sent. Reload the page and try again.',
     unavailable: 'This store does not support changing stock from this app yet.',
   },
   review: {
