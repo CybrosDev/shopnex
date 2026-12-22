@@ -2,7 +2,9 @@ import { Banner, Button, Card, Form, Inline, Select, Stack, Text, TextField } fr
 import type { PropsWithChildren } from 'hono/jsx'
 import { reasonsFor } from '../adjustments'
 import type { Removed } from '../opening-costs'
+import type { StockValue, Summary } from '../reports'
 import { text } from '../text'
+import { ProfitStats, StockStat } from './reports'
 import { type Item, ItemLink, Layout, LinkButton, NeedName, formatDate, itemName, price, signed } from './layout'
 
 type Change = {
@@ -31,8 +33,28 @@ export type CarrySearch = { id: string; q: string; found: Item[]; more: boolean 
 
 const t = text.overview
 
+/** In the shop's currency */
+export type OverviewFigures = { currency: string; stock: StockValue; last30: Summary }
+
 /** The most of each kind on the page */
 export const SHOWN = 50
+
+/** Only what there is data for: zeros would look like figures */
+function FiguresCard({ currency, stock, last30 }: OverviewFigures) {
+  const { orders, lossesMinor, lossUnknownUnits } = last30
+  if (stock.rows.length + orders + lossesMinor + lossUnknownUnits === 0) return null
+  return (
+    <Card title={t.figures} description={t.figuresHelp}>
+      <div class="inv-stats">
+        {stock.rows.length > 0 && <StockStat stock={stock} currency={currency} />}
+        <ProfitStats summary={last30} currency={currency} />
+      </div>
+      <Inline>
+        <LinkButton href="/reports">{t.openReports}</LinkButton>
+      </Inline>
+    </Card>
+  )
+}
 
 /** One kind of thing to look at. Nothing when there is none */
 function Section<T>({
@@ -85,7 +107,7 @@ function RemovedReview({
         {[
           t.removedUnits(r.units),
           r.known > 0 && currency && t.removedCost(price(r.costMinor, currency)),
-          r.known < r.units && t.removedUnknown(r.units - r.known),
+          r.known < r.units && text.costs.unknownFor(r.units - r.known),
           r.carried > 0 && t.removedCarried(r.carried),
         ]
           .filter(Boolean)
@@ -136,6 +158,7 @@ function RemovedReview({
 
 export function OverviewPage({
   data,
+  figures,
   carry,
   currency,
   named,
@@ -143,6 +166,8 @@ export function OverviewPage({
   zone,
 }: {
   data: OverviewData
+  /** Undefined while the shop's currency is not known */
+  figures?: OverviewFigures
   carry: CarrySearch
   /** The shop's */
   currency: string | null
@@ -170,6 +195,7 @@ export function OverviewPage({
   )
   return (
     <Layout tab="overview" title={text.title}>
+      {figures && <FiguresCard {...figures} />}
       {toSettle + waiting.length + refused.length + refusedReceipts.length === 0 && (
         <Card>
           <Text tone="subdued">{t.empty}</Text>

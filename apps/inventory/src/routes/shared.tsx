@@ -3,6 +3,8 @@ import { type SQL, and, asc, eq, ilike, inArray, isNull, or, sql } from 'drizzle
 import type { Context } from 'hono'
 import type { ShopnexApp } from '@shopnex/app'
 import { Card, Text } from '@shopnex/app/ui'
+import { moneyAmount } from '@shopnex/storefront-sdk/money'
+import { type Cell, toCsv } from '../csv'
 import type { Db, ShopKey, Tx } from '../db'
 import { InputError, parsePrice } from '../input'
 import { type Change, type Kind, type PushResult, refusalText } from '../outbox'
@@ -111,6 +113,24 @@ export function zoneOf(c: Context): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** All rows of a list that is read by the page */
+export const ALL = { limit: Number.MAX_SAFE_INTEGER, offset: 0 }
+
+/** `name`: of the file, without .csv */
+export const sendCsv = (c: Context, name: string, rows: Cell[][]) =>
+  c.body(toCsv(rows), 200, {
+    'content-type': 'text/csv; charset=utf-8',
+    'content-disposition': `attachment; filename="${name}.csv"`,
+  })
+/** A number for spreadsheets, in major units. Empty without a currency */
+export const csvAmount = (amountMinor: number, currencyCode: string | null): Cell =>
+  currencyCode && { amount: moneyAmount({ amountMinor, currencyCode }) }
+/** Writes dates as YYYY-MM-DD HH:mm. Make it once per file: that is the slow part */
+export function csvDates(tz: string): (at: Date) => string {
+  const format = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: tz })
+  return (at) => format.format(at)
 }
 
 /** The columns of an item. One known only from a sale has no titles: its order has them, or else its SKU must do */

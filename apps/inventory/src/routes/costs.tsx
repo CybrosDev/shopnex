@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { currencyOf, setLayerCost } from '../costing'
-import { delimiterOf, parseCsv, toCsv } from '../csv'
+import { delimiterOf, parseCsv } from '../csv'
 import { withShop } from '../db'
 import { InputError } from '../input'
 import { countToCost, itemsToCost, setUnitCosts, setVariantCosts, sharedSkus } from '../opening-costs'
@@ -22,6 +22,7 @@ import {
   readForm,
   readNote,
   requireName,
+  sendCsv,
   staffNames,
 } from './shared'
 
@@ -74,10 +75,7 @@ export function costRoutes({ shopnex, db }: Deps) {
     const rows = items
       .filter((item) => item.sku?.trim() && !shared.has(item.sku.trim()))
       .map((item) => [item.sku, itemName(item), item.units, null])
-    return c.body(toCsv([[sku, product, units, cost(currency)], ...rows]), 200, {
-      'content-type': 'text/csv; charset=utf-8',
-      'content-disposition': 'attachment; filename="unit-costs.csv"',
-    })
+    return sendCsv(c, 'unit-costs', [[sku, product, units, cost(currency)], ...rows])
   })
 
   app.post('/api/costs', async (c) => {

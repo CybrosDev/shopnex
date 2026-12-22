@@ -1,7 +1,7 @@
 // What the reports show: profit by order, channel and product, stock losses, what the stock is worth, and all movements.
 // The rules are in profit.ts. One currency at a time: amounts in another are left out, or count as unknown cost.
 import { type SQL, and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, notInArray, sql } from 'drizzle-orm'
-import { currencyOf, reachedStore, splitCost } from './costing'
+import { currencyOf, reachedStore, splitCost, unitCostOf } from './costing'
 import type { Db, ShopKey } from './db'
 import { removedStock } from './opening-costs'
 import { itemName } from './pages/layout'
@@ -21,11 +21,12 @@ import {
 /** `from` and `to`: YYYY-MM-DD, both included, as days in `tz` */
 export type Filter = { from: string; to: string; tz: string; currency: string; payment?: 'paid' | 'unpaid' }
 export type Page = { limit: number; offset: number }
-/** `revenueMinor` is before refunds; gross profit and margin are after them. `unknownUnits`: sold, but not in `costMinor` */
+/** `revenueMinor` is before refunds; gross profit and margin are after them. `unknownUnits`: of the `units`, not in `costMinor` */
 export type Figures = {
   revenueMinor: number
   refundsMinor: number
   costMinor: number
+  units: number
   unknownUnits: number
   grossProfitMinor: number
   /** With one decimal. Null when there is no revenue */
@@ -63,10 +64,10 @@ function groupBy<T, K>(rows: T[], keyOf: (row: T) => K): Map<K, T[]> {
   return groups
 }
 
-type Sums = Pick<Figures, 'revenueMinor' | 'refundsMinor' | 'costMinor' | 'unknownUnits'>
+type Sums = Pick<Figures, 'revenueMinor' | 'refundsMinor' | 'costMinor' | 'units' | 'unknownUnits'>
 
 function figures(rows: Sums[]): Figures {
-  const sum = { revenueMinor: 0, refundsMinor: 0, costMinor: 0, unknownUnits: 0 }
+  const sum = { revenueMinor: 0, refundsMinor: 0, costMinor: 0, units: 0, unknownUnits: 0 }
   for (const row of rows) for (const name of Object.keys(sum) as (keyof Sums)[]) sum[name] += row[name]
   const kept = sum.revenueMinor - sum.refundsMinor
   const grossProfitMinor = kept - sum.costMinor
@@ -76,6 +77,10 @@ function figures(rows: Sums[]): Figures {
     marginPercent: kept === 0 ? null : Math.round((grossProfitMinor * 1000) / kept) / 10,
   }
 }
+
+/** False when not one of the units has a known cost: then nobody knows the profit either */
+export const hasCost = ({ units, unknownUnits }: { units: number; unknownUnits: number }): boolean =>
+  unknownUnits === 0 || unknownUnits < units
 
 type Line = {
   variantId: string | null
@@ -90,7 +95,7 @@ type Line = {
  * The orders of the filter that count, the newest first, each with its lines and what is known of their cost. One row per
  * order: the rounding is per line, so the figures are finished here to add up the same in every report.
  */
-async function readOrders(db: Db, key: ShopKey, f: Filter, page?: Page) {
+export async function readOrders(db: Db, key: ShopKey, f: Filter) {
   const { start, end } = dayRange(f.from, f.to, f.tz)
   const lines = db
     .select({
@@ -127,7 +132,7 @@ async function readOrders(db: Db, key: ShopKey, f: Filter, page?: Page) {
         'costMinor', ${sold.costMinor}))`,
     })
     .from(sold)
-  const found = db
+  return db
     .select({
       orderId: orders.orderId,
       number: orders.number,
@@ -152,9 +157,8 @@ async function readOrders(db: Db, key: ShopKey, f: Filter, page?: Page) {
       ),
     )
     .orderBy(desc(orders.placedAt), desc(orders.orderId))
-  return page ? found.limit(page.limit).offset(page.offset) : found
 }
-type OrderRow = Awaited<ReturnType<typeof readOrders>>[number]
+export type OrderRow = Awaited<ReturnType<typeof readOrders>>[number]
 
 /**
  * The lines of an order with their figures, before refunds. The store takes a variant once per order, so its cost is
@@ -174,6 +178,7 @@ function costedLines(order: OrderRow): (Line & Sums)[] {
       revenueMinor: lineRevenue(line, order),
       refundsMinor: 0,
       costMinor: shares[i]!,
+      units: line.quantity,
       unknownUnits: unknown[i]!,
     }))
   })
@@ -244,7 +249,7 @@ async function readLosses(db: Db, key: ShopKey, f: Filter) {
 }
 
 /** The currencies that there is something to report in */
-async function currenciesOf(db: Db, key: ShopKey): Promise<string[]> {
+export async function currenciesOf(db: Db, key: ShopKey): Promise<string[]> {
   const ofOrders = await db.selectDistinct({ currency: orders.currency }).from(orders).where(counted(db, key))
   const ofLayers = await db
     .selectDistinct({ currency: costLayers.currency })
@@ -255,32 +260,36 @@ async function currenciesOf(db: Db, key: ShopKey): Promise<string[]> {
 
 /** `editsMinor`: what the stock cost that edits in the store removed. That is neither profit nor loss */
 export type Summary = Figures & {
+  orders: number
   lossesMinor: number
   lossUnknownUnits: number
   profitAfterLossesMinor: number
   editsMinor: number
   editsUnknownUnits: number
-  currencies: string[]
 }
 
-export async function summary(db: Db, key: ShopKey, f: Filter): Promise<Summary> {
-  const [found, losses, currencies] = await Promise.all([
-    readOrders(db, key, f),
-    readLosses(db, key, f),
-    currenciesOf(db, key),
-  ])
+/** `found`: the orders of the filter, for a screen that shows them too. The same goes for the lists below */
+export async function summary(db: Db, key: ShopKey, f: Filter, found?: OrderRow[]): Promise<Summary> {
+  found ??= await readOrders(db, key, f)
+  const losses = await readLosses(db, key, f)
   const sum = figures(found.map(orderFigures))
-  return { ...sum, ...losses, profitAfterLossesMinor: sum.grossProfitMinor - losses.lossesMinor, currencies }
+  return { ...sum, ...losses, profitAfterLossesMinor: sum.grossProfitMinor - losses.lossesMinor, orders: found.length }
 }
 
-export type OrderFigures = Figures & { orderId: string; number: string; channelName: string | null; placedAt: Date }
+export type OrderFigures = Figures & {
+  orderId: string
+  number: string
+  channelId: string | null
+  channelName: string | null
+  placedAt: Date
+}
 
 /** The newest first */
-export async function byOrder(db: Db, key: ShopKey, f: Filter, page: Page): Promise<OrderFigures[]> {
-  const [found, nameOf] = await Promise.all([readOrders(db, key, f, page), channelNames(db, key)])
-  return found.map((order) => {
+export async function byOrder(db: Db, key: ShopKey, f: Filter, found?: OrderRow[]): Promise<OrderFigures[]> {
+  const nameOf = await channelNames(db, key)
+  return (found ?? (await readOrders(db, key, f))).map((order) => {
     const { orderId, number, placedAt, channelId } = order
-    return { ...orderFigures(order), orderId, number, placedAt, channelName: nameOf(channelId) }
+    return { ...orderFigures(order), orderId, number, placedAt, channelId, channelName: nameOf(channelId) }
   })
 }
 
@@ -289,33 +298,31 @@ const byRevenue = (a: { revenueMinor: number }, b: { revenueMinor: number }) => 
 export type ChannelFigures = Figures & { channelId: string | null; channelName: string | null }
 
 /** Most revenue first. Orders made in the admin have no channel */
-export async function byChannel(db: Db, key: ShopKey, f: Filter): Promise<ChannelFigures[]> {
-  const [found, nameOf] = await Promise.all([readOrders(db, key, f), channelNames(db, key)])
-  return [...groupBy(found, (order) => order.channelId)]
+export async function byChannel(db: Db, key: ShopKey, f: Filter, found?: OrderRow[]): Promise<ChannelFigures[]> {
+  const nameOf = await channelNames(db, key)
+  return [...groupBy(found ?? (await readOrders(db, key, f)), (order) => order.channelId)]
     .map(([channelId, rows]) => ({ ...figures(rows.map(orderFigures)), channelId, channelName: nameOf(channelId) }))
     .sort(byRevenue)
 }
 
 /** `productId` is null for a line that was never of a product, or whose product was deleted before we heard of the order */
-export type ProductFigures = Omit<Figures, 'refundsMinor'> & { productId: string | null; title: string; units: number }
+export type ProductFigures = Omit<Figures, 'refundsMinor'> & { productId: string | null; title: string }
 
 /** Before refunds: the store does not say which product a refund was for. Most revenue first */
-export async function byProduct(db: Db, key: ShopKey, f: Filter, page: Page): Promise<ProductFigures[]> {
-  const lines = (await readOrders(db, key, f)).flatMap(costedLines)
+export async function byProduct(db: Db, key: ShopKey, f: Filter, found?: OrderRow[]): Promise<ProductFigures[]> {
+  const lines = (found ?? (await readOrders(db, key, f))).flatMap(costedLines)
   // Lines without a product go by their title
   const products = [...groupBy(lines, (l) => JSON.stringify([l.productId, l.productId ? '' : l.title])).values()]
     .map((of) => {
       const { refundsMinor: _, ...sum } = figures(of)
       const { productId, title } = of[0]!
-      return { ...sum, productId, title, units: of.reduce((units, l) => units + l.quantity, 0) }
+      return { ...sum, productId, title }
     })
     .sort(byRevenue)
-    .slice(page.offset, page.offset + page.limit)
-  const ids = products.flatMap((p) => p.productId ?? [])
   const named = await db
     .selectDistinct({ id: variants.productId, title: variants.productTitle })
     .from(variants)
-    .where(and(ofShop(variants, key), inArray(variants.productId, ids), ne(variants.productTitle, '')))
+    .where(and(ofShop(variants, key), ne(variants.productTitle, '')))
   const titles = new Map(named.map((v) => [v.id, v.title]))
   return products.map((p) => ({ ...p, title: titles.get(p.productId ?? '') ?? p.title }))
 }
@@ -326,19 +333,19 @@ export type StockValue = {
   unknownUnits: number
   /** Of removed variants, not settled yet */
   removed: { valueMinor: number; units: number; unknownUnits: number }
-  rows: {
-    variantId: string
-    title: string
-    sku: string | null
-    quantity: number
-    valueMinor: number
-    unknownUnits: number
-  }[]
+  rows: ItemValue[]
+}
+export type ItemValue = {
+  variantId: string
+  title: string
+  sku: string | null
+  quantity: number
+  valueMinor: number
+  unknownUnits: number
 }
 
-/** What the units left cost, now, in the shop's currency */
-export async function stockValue(db: Db, key: ShopKey): Promise<StockValue> {
-  const currency = await currencyOf(db, key)
+/** What the units left of each item, or of one, cost now. Nothing for removed items and those without units */
+export async function itemValues(db: Db, key: ShopKey, currency: string | null, only?: string): Promise<ItemValue[]> {
   const known = sql`${costLayers.remainingMinor} is not null and ${costLayers.currency} is not distinct from ${currency}::text`
   const { variantId, product, variant, sku } = itemColumns(db)
   const found = await db
@@ -353,9 +360,24 @@ export async function stockValue(db: Db, key: ShopKey): Promise<StockValue> {
     })
     .from(costLayers)
     .innerJoin(variants, and(ofShop(variants, key), eq(variants.variantId, costLayers.variantId)))
-    .where(and(ofShop(costLayers, key), gt(costLayers.remaining, 0), isNull(variants.removedAt), reachedStore))
+    .where(
+      and(
+        ofShop(costLayers, key),
+        only === undefined ? undefined : eq(costLayers.variantId, only),
+        gt(costLayers.remaining, 0),
+        isNull(variants.removedAt),
+        reachedStore,
+      ),
+    )
     .groupBy(variants.instance, variants.shopId, variants.variantId)
     .orderBy(asc(product), asc(variant), asc(variants.variantId))
+  return found.map(({ product, variant, ...row }) => ({ ...row, title: itemName({ product, variant }) }))
+}
+
+/** What all stock cost, now, in the shop's currency */
+export async function stockValue(db: Db, key: ShopKey): Promise<StockValue> {
+  const currency = await currencyOf(db, key)
+  const rows = await itemValues(db, key, currency)
   const open = await db
     .select({ id: movements.id })
     .from(movements)
@@ -372,7 +394,6 @@ export async function stockValue(db: Db, key: ShopKey): Promise<StockValue> {
     removed.units += r.units
     removed.unknownUnits += Math.max(0, r.units - r.known)
   }
-  const rows = found.map(({ product, variant, ...row }) => ({ ...row, title: itemName({ product, variant }) }))
   return {
     currency,
     valueMinor: rows.reduce((sum, r) => sum + r.valueMinor, 0),
@@ -394,9 +415,21 @@ export type MovementRow = {
   orderNumber: string | null
 }
 
+const recordedIn = (key: ShopKey, f: Filter) => {
+  const { start, end } = dayRange(f.from, f.to, f.tz)
+  return and(
+    ofShop(movements, key),
+    ne(movements.quantity, 0),
+    gte(movements.recordedAt, start),
+    lt(movements.recordedAt, end),
+  )
+}
+/** How many `allMovements` has */
+export const countMovements = (db: Db, key: ShopKey, f: Filter): Promise<number> =>
+  db.$count(movements, recordedIn(key, f))
+
 /** Every change of stock recorded in these days, the newest first. Payment and currency do not matter here */
 export async function allMovements(db: Db, key: ShopKey, f: Filter, page: Page): Promise<MovementRow[]> {
-  const { start, end } = dayRange(f.from, f.to, f.tz)
   const { product, variant, sku } = itemColumns(db)
   const found = await db
     .select({
@@ -414,16 +447,54 @@ export async function allMovements(db: Db, key: ShopKey, f: Filter, page: Page):
     .from(movements)
     .leftJoin(variants, and(ofShop(variants, key), eq(variants.variantId, movements.variantId)))
     .leftJoin(orders, and(ofShop(orders, key), eq(orders.orderId, movements.orderId)))
-    .where(
-      and(
-        ofShop(movements, key),
-        ne(movements.quantity, 0),
-        gte(movements.recordedAt, start),
-        lt(movements.recordedAt, end),
-      ),
-    )
+    .where(recordedIn(key, f))
     .orderBy(desc(movements.seq))
     .limit(page.limit)
     .offset(page.offset)
   return found.map(({ product, variant, ...row }) => ({ ...row, title: itemName({ product, variant }) }))
+}
+
+/** What a unit of a movement cost: the average of its units with a known cost, null when none has one */
+export type MovementCost = { unitMinor: number | null; currency: string | null; unknownUnits: number }
+
+/**
+ * The cost of these movements, by movement. One without units of its own is left out: it is not costed yet, or what it took
+ * was given back. Of several currencies the shop's counts, and the units in others are unknown.
+ */
+export async function movementCosts(
+  db: Db,
+  key: ShopKey,
+  movementIds: string[],
+  currency: string | null,
+): Promise<Map<string, MovementCost>> {
+  const cameIn = await db
+    .select({
+      id: costLayers.movementId,
+      units: costLayers.quantity,
+      costMinor: costLayers.totalMinor,
+      currency: costLayers.currency,
+    })
+    .from(costLayers)
+    .where(and(ofShop(costLayers, key), gt(costLayers.quantity, 0), inArray(costLayers.movementId, movementIds)))
+  const went = await db
+    .select({
+      id: layerAllocations.movementId,
+      units: layerAllocations.quantity,
+      costMinor: layerAllocations.costMinor,
+      currency: costLayers.currency,
+    })
+    .from(layerAllocations)
+    .leftJoin(costLayers, and(ofShop(costLayers, key), eq(costLayers.id, layerAllocations.layerId)))
+    .where(and(ofShop(layerAllocations, key), inArray(layerAllocations.movementId, movementIds)))
+  const units = (parts: typeof cameIn) => parts.reduce((sum, p) => sum + p.units, 0)
+  return new Map(
+    [...groupBy([...cameIn, ...went], (p) => p.id)].map(([id, parts]) => {
+      const known = parts.filter((p) => p.costMinor !== null)
+      const shown = known.find((p) => p.currency === currency) ?? known[0]
+      const counted = known.filter((p) => p.currency === shown?.currency)
+      const totalMinor = shown ? counted.reduce((sum, p) => sum + p.costMinor!, 0) : null
+      const unitMinor = unitCostOf({ quantity: units(counted), totalMinor })
+      return [id, { unitMinor, currency: shown?.currency ?? null, unknownUnits: units(parts) - units(counted) }]
+    }),
+  )
 }

@@ -17,10 +17,12 @@ import { reasonsFor } from '../adjustments'
 import { type Layer, unitCostOf } from '../costing'
 import type { Movement } from '../ledger'
 import type { Purchase } from '../receiving'
+import type { ItemValue, MovementCost } from '../reports'
 import type { costChanges } from '../schema'
 import { text } from '../text'
 import {
   CurrencyField,
+  Figure,
   Layout,
   LinkButton,
   NeedName,
@@ -40,6 +42,8 @@ export type HistoryRow = Movement & {
   by?: string
   /** The purchase order that the units arrived for */
   purchase?: Purchase
+  /** Undefined when it has no units of its own to cost, or not yet */
+  cost?: MovementCost
 }
 
 export type CostChange = typeof costChanges.$inferSelect & { by?: string }
@@ -53,13 +57,21 @@ const typed = (minor: number | null, currency: string) =>
   minor === null ? null : moneyAmount({ amountMinor: minor, currencyCode: currency })
 
 /** When it happened, or why the store does not have it */
-function when({ liveAt, purchase }: HistoryRow, zone?: string): string {
+export function when({ liveAt, purchase }: HistoryRow, zone?: string): string {
   if (liveAt) return formatDate(liveAt, zone)
   if (purchase?.state === 'refused') return t.refused
   return purchase?.state === 'reversed' ? t.neverLive : t.notLive
 }
 
-function details({ type, order, by, note, purchase }: HistoryRow) {
+/** What explains a movement, as text */
+export function explain({ type, order, by, note, purchase }: HistoryRow): string | undefined {
+  if (purchase) return [purchase.number, by].filter(Boolean).join(' · ')
+  if (order) return [t.order(order.number), order.channel].filter(Boolean).join(' · ')
+  return [by, note].filter(Boolean).join(': ') || text.explained[type]
+}
+
+function details(row: HistoryRow) {
+  const { purchase, by } = row
   if (purchase)
     return (
       <>
@@ -69,9 +81,11 @@ function details({ type, order, by, note, purchase }: HistoryRow) {
         {by && ` · ${by}`}
       </>
     )
-  if (order) return [t.order(order.number), order.channel].filter(Boolean).join(' · ')
-  return [by, note].filter(Boolean).join(': ') || text.explained[type]
+  return explain(row)
 }
+
+const unitCost = ({ unitMinor, currency }: MovementCost) =>
+  unitMinor === null ? text.costs.unknown : price(unitMinor, currency ?? 'USD')
 
 function AdjustForm({
   item,
@@ -195,6 +209,7 @@ function costOf(minor: number | null, currency: string | null, quantity: number 
 
 export function VariantPage({
   item,
+  value,
   rows,
   waiting,
   layers,
@@ -210,6 +225,8 @@ export function VariantPage({
   zone,
 }: {
   item: StockRow
+  /** What its units cost now. Undefined when there are none */
+  value?: ItemValue
   rows: HistoryRow[]
   /** Changes that the store has not answered yet */
   waiting: { delta: number; name: string }[]
@@ -231,6 +248,7 @@ export function VariantPage({
   zone?: string
 }) {
   const here = `/stock/${encodeURIComponent(item.variantId)}`
+  const costed = value ? value.quantity - value.unknownUnits : 0
   const onHand = item.removedAt
     ? text.item.removed
     : item.liveQuantity === null
@@ -242,7 +260,29 @@ export function VariantPage({
         {t.back}
       </a>
       <Card>
-        <Stat label={t.onHand} value={onHand} />
+        <div class="inv-stats">
+          <Stat label={t.onHand} value={onHand} />
+          {value && (
+            <>
+              <Stat
+                label={t.averageCost}
+                value={
+                  <Figure known={costed > 0} unknownUnits={value.unknownUnits}>
+                    {currency && price(unitCostOf({ quantity: costed, totalMinor: value.valueMinor }) ?? 0, currency)}
+                  </Figure>
+                }
+              />
+              <Stat
+                label={t.value}
+                value={
+                  <Figure known={costed > 0} unknownUnits={value.unknownUnits}>
+                    {currency && price(value.valueMinor, currency)}
+                  </Figure>
+                }
+              />
+            </>
+          )}
+        </div>
         {waiting.map((w) => (
           <Text tone="subdued">{t.waiting(`${signed(w.delta)} · ${w.name}`)}</Text>
         ))}
@@ -259,6 +299,17 @@ export function VariantPage({
         </Disclosure>
       </Disclosures>
       <Card title={t.history}>
+        {rows.length > 0 && (
+          <Inline justify="end">
+            <a
+              href={`/export${here}.csv${zone ? `?${new URLSearchParams({ tz: zone })}` : ''}`}
+              data-download
+              class="sx-btn sx-btn-secondary"
+            >
+              {text.reports.export}
+            </a>
+          </Inline>
+        )}
         {rows.length === 0 ? (
           <Text tone="subdued">{t.empty}</Text>
         ) : (
@@ -269,6 +320,7 @@ export function VariantPage({
               { label: t.type },
               { label: t.quantity, number: true },
               { label: t.balance, number: true },
+              { label: t.unitCost, number: true },
               { label: t.source },
             ]}
           >
@@ -278,6 +330,7 @@ export function VariantPage({
                 <th scope="row">{text.types[row.type]}</th>
                 <td class="inv-num">{signed(row.quantity)}</td>
                 <td class="inv-num">{number(row.balance)}</td>
+                <td class="inv-num">{row.cost && unitCost(row.cost)}</td>
                 <td>{details(row)}</td>
               </tr>
             ))}

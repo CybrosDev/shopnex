@@ -1,11 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the store's answers are loosely typed JSON */
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { ShopnexApp } from '@shopnex/app'
 import { Hono } from 'hono'
 import { buildApp } from '../src/app'
-import { withShop } from '../src/db'
+import { refreshStatistics, withShop } from '../src/db'
 import { text } from '../src/text'
 import { locations, shops } from '../src/schema'
 import { testDatabase } from './db'
@@ -215,4 +215,13 @@ describe('fakeShop', () => {
     assert.equal(refused.status, 409)
     assert.deepEqual(((await refused.json()) as any).data, { code: 'INSUFFICIENT_STOCK', available: 3 })
   })
+})
+
+test('the query planner is told how much the tables hold', async () => {
+  await withShop(database.db, key, async () => {})
+  await refreshStatistics(database.db)
+  const { rows } = await database.db.execute(
+    sql`select reltuples::int as n from pg_class where oid = 'app_inventory.shops'::regclass`,
+  )
+  assert.deepEqual(rows, [{ n: 1 }])
 })

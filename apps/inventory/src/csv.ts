@@ -37,9 +37,13 @@ export function parseCsv(csv: string): string[][] {
   return rows
 }
 
+/** `amount`: a number that keeps its decimals, such as -5.50. Never text that somebody typed */
+export type Cell = string | number | null | { amount: string }
+
 /** With a BOM, for Excel. Text that a spreadsheet would run as a formula gets a leading ' */
-export function toCsv(rows: (string | number | null)[][]): string {
-  const cell = (value: string | number | null) => {
+export function toCsv(rows: Cell[][]): string {
+  const cell = (value: Cell) => {
+    if (value !== null && typeof value === 'object') return value.amount
     if (typeof value !== 'string') return value === null ? '' : String(value)
     const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
     return /[",;\t\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe

@@ -17,6 +17,11 @@ export const refundShare = (refundedMinor: number, revenueMinor: number, totalMi
 
 const DAY_MS = 86_400_000
 
+/** 30 days in a time zone, up to and with today or `to` (YYYY-MM-DD) */
+export function last30Days(tz: string, to = new Date().toLocaleDateString('sv-SE', { timeZone: tz })) {
+  return { from: new Date(Date.parse(to) - 29 * DAY_MS).toISOString().slice(0, 10), to }
+}
+
 /** Whole days in a time zone, `from` and `to` (YYYY-MM-DD) included. An unknown time zone means UTC */
 export function dayRange(from: string, to: string, tz: string): { start: Date; end: Date } {
   // The zone's clock at a moment, as if it were UTC

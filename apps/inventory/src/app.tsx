@@ -10,6 +10,9 @@
 //   GET  /settings                      The person's name, the last stock check
 //   GET  /costs                         Stock without a cost: by hand and by CSV
 //   GET  /costs/template.csv            The same as a file to fill in
+//   GET  /reports                       Profit by order, product and channel, stock value, all movements
+//   GET  /export/:view.csv              A report as a file, with the same query
+//   GET  /export/stock/:variantId.csv   The history of one item as a file
 //   POST /api/adjust                    Change the stock of a variant
 //   POST /api/drifts/:variantId/accept  Say what a difference with the store was
 //   POST /api/movements/:id/restore     Undo an edit that may have undone other changes
@@ -42,6 +45,7 @@ import { PurchasingError } from './purchasing'
 import { costRoutes } from './routes/costs'
 import { overviewRoutes } from './routes/overview'
 import { purchaseOrderRoutes } from './routes/purchase-orders'
+import { reportRoutes } from './routes/reports'
 import { settingsRoutes } from './routes/settings'
 import type { Deps } from './routes/shared'
 import { stockRoutes } from './routes/stock'
@@ -68,6 +72,7 @@ export function buildApp(
   app.route('/', supplierRoutes(deps))
   app.route('/', settingsRoutes(deps))
   app.route('/', costRoutes(deps))
+  app.route('/', reportRoutes(deps))
 
   app.post('/shopnex/webhook', async (c) => {
     const { event, shop } = await shopnex.verifyWebhook(c)

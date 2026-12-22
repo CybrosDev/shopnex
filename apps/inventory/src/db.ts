@@ -1,5 +1,7 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, is, sql } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
+import { PgTable } from 'drizzle-orm/pg-core'
+import * as schema from './schema'
 import { locations, shops } from './schema'
 
 export type ShopKey = { instance: string; shopId: string }
@@ -26,4 +28,13 @@ export async function withShop<T>(db: Db, key: ShopKey, fn: (tx: Tx, shop: ShopR
       .onConflictDoNothing()
     return fn(tx, shop!)
   })
+}
+
+/**
+ * Counts what the tables hold, for the query planner. The embedded database never does so itself. Without it the planner
+ * takes every shop for one row and reads all of it again for each order: minutes instead of a second for a report.
+ */
+export async function refreshStatistics(db: Db): Promise<void> {
+  const tables = Object.values(schema).filter((value) => is(value, PgTable))
+  await db.execute(sql`analyze ${sql.join(tables, sql`, `)}`)
 }

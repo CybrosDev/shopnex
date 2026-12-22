@@ -11,7 +11,7 @@ import { createShopnexApp } from '@shopnex/app'
 import { openAppDatabase } from '@shopnex/app/store'
 import { buildApp } from './app'
 import { costAll } from './costing'
-import type { ShopKey } from './db'
+import { type ShopKey, refreshStatistics } from './db'
 import { driftTimer } from './drift'
 import { oneAtATime, processInbox, pruneInbox } from './inbox'
 import { log } from './log'
@@ -64,6 +64,10 @@ setInterval(() => void checkStock(), 60_000)
 const costStock = oneAtATime(() => costAll(database.db))
 void costStock()
 setInterval(() => void costStock(), 60_000)
+// Before the first page is opened, then as the tables grow
+const statistics = oneAtATime(() => refreshStatistics(database.db))
+await statistics()
+setInterval(() => void statistics(), 600_000)
 
 const app = buildApp({ shopnex, db: database.db, appUrl: APP_URL, onWebhook: () => void runInbox() })
 

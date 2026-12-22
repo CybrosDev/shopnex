@@ -13,7 +13,9 @@ import { log } from '../log'
 import { carryOver, removedStock, writeOff } from '../opening-costs'
 import { type Change, type Refusal, refusalText } from '../outbox'
 import { type OverviewData, OverviewPage, SHOWN, SetupPage } from '../pages/overview'
+import { last30Days } from '../profit'
 import { purchasesOf } from '../receiving'
+import { stockValue, summary } from '../reports'
 import { drifts, movements, outbox, variants } from '../schema'
 import { setUp } from '../sync'
 import { text } from '../text'
@@ -70,14 +72,24 @@ export function overviewRoutes({ shopnex, db, appUrl }: Deps) {
     const [id, q] = [c.req.query('carry') ?? '', queryOf(c)]
     const found = id && q ? await searchItems(db, key, q, FOUND + 1) : []
     const carry = { id, q, found: found.slice(0, FOUND), more: found.length > FOUND }
+    const zone = zoneOf(c)
+    const tz = zone ?? 'UTC'
+    const figures = shop.currency
+      ? {
+          currency: shop.currency,
+          stock: await stockValue(db, key),
+          last30: await summary(db, key, { ...last30Days(tz), tz, currency: shop.currency }),
+        }
+      : undefined
     return c.html(
       <OverviewPage
         data={data}
+        figures={figures}
         carry={carry}
         currency={shop.currency}
         named={named}
         canAdjust={shop.canAdjust}
-        zone={zoneOf(c)}
+        zone={zone}
       />,
     )
   })

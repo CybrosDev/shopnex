@@ -416,7 +416,9 @@ test('a sold-out cost can be corrected, and what is left to carry has the correc
 
   // More than a page of sold-out layers: the newest is on the first page
   for (let i = 0; i < 51; i++) await s.add('new', 1, { type: 'purchase', inCostMinor: 1000 + i })
-  const [first, second] = [await s.page('/stock/new'), await s.page('/stock/new?costs=2')]
+  // The history shows unit costs too
+  const layersOn = async (path: string) => (await s.page(path)).split(`<h2>${text.variant.costs}</h2>`)[1]!
+  const [first, second] = [await layersOn('/stock/new'), await layersOn('/stock/new?costs=2')]
   assert.ok(/PKR\s1,050/.test(first) && !/PKR\s1,000/.test(first))
   assert.ok(/PKR\s1,000/.test(second) && !/PKR\s1,050/.test(second))
 })

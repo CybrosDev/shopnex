@@ -10,10 +10,28 @@ What it does:
 - Anything that does not add up (for example a stock edit made in the store) is listed for review.
 - It keeps what the stock cost, first in, first out. Settings, Opening costs takes the cost of stock you already had, by hand or
   as CSV. A cost can be corrected on the item's page.
+- Reports shows profit by order, product and channel, what the stock is worth and every change of stock, for any dates. Every
+  report, and the history of an item, can be saved as CSV.
 - It stores no customer data: no names, emails, phones or addresses.
 
 **Run exactly one copy.** Its queue and timers are in memory, so two copies would repeat each other's work. A deploy must
 stop the old container before it starts the new one (a Compose redeploy does).
+
+## What the reports count
+
+- Revenue is what the products brought in: without shipping, and without tax. Gross profit is revenue minus refunds and what the
+  units cost, first in, first out. Stock losses (damaged, lost, used, unexplained, written off, cancelled without restock) are
+  apart, below it.
+- Orders count on the day they were placed, also for their refunds. Unpaid orders count, cancelled ones do not. Orders placed
+  before the app was installed are never counted: their cost is not known.
+- Product figures are before refunds, because the store does not say which product a refund was for.
+- A figure that misses costs says for how many units. It never takes an unknown cost for zero: enter the cost, and the figure follows.
+- One currency at a time. Stock with a cost in an earlier currency counts as cost unknown until its cost is entered again.
+- Sales channels have names only with the permission `read_publications`. Without it they show as "Unknown channel".
+- Removed items that are not settled yet are shown next to the stock value, not in its rows or its CSV.
+
+A CSV has the same rows as the report on screen, but all pages of them. Amounts are plain numbers with their currency in a
+column, dates are in the time zone of your browser, and an unknown cost is an empty cell.
 
 ## Register it
 

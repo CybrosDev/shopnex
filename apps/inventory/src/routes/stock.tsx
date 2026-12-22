@@ -8,15 +8,19 @@ import { InputError, parseQuantity } from '../input'
 import { type Movement, history } from '../ledger'
 import { price } from '../pages/layout'
 import { StockPage } from '../pages/stock'
-import { SHOWN, VariantPage } from '../pages/variant'
+import { type HistoryRow, SHOWN, VariantPage, explain, when } from '../pages/variant'
 import { purchasesOf } from '../receiving'
+import { itemValues, movementCosts } from '../reports'
 import { costChanges, costLayers, orders, outbox, variants } from '../schema'
 import { text } from '../text'
 import {
+  ALL,
   type Deps,
   UUID,
   answer,
   changeName,
+  csvAmount,
+  csvDates,
   itemColumns,
   keyOf,
   matches,
@@ -29,12 +33,15 @@ import {
   readNote,
   readShop,
   requireName,
+  sendCsv,
   staffNames,
   whole,
   zoneOf,
 } from './shared'
 
 const PAGE = 50
+/** How many movements are explained at a time */
+const EXPLAINED = 10_000
 
 const ofShop = (key: ShopKey) => and(eq(variants.instance, key.instance), eq(variants.shopId, key.shopId))
 
@@ -88,6 +95,38 @@ const changesOf = (db: Db, key: ShopKey, variantId: string) =>
     .orderBy(desc(costChanges.at))
     .limit(SHOWN)
 
+/** Movements with what the history shows next to them */
+async function explained<M extends Movement & { balance: number }>(
+  db: Db,
+  key: ShopKey,
+  rows: M[],
+): Promise<HistoryRow[]> {
+  // A reversal is of the purchase that it corrects
+  const purchaseOf = (m: Movement) => (m.type === 'purchase_reversed' ? m.correctsId : m.type === 'purchase' && m.id)
+  const [shop, names, byId, purchases] = await Promise.all([
+    readShop(db, key),
+    staffNames(db, key),
+    ordersOf(db, key, rows),
+    purchasesOf(
+      db,
+      key,
+      rows.flatMap((r) => purchaseOf(r) || []),
+    ),
+  ])
+  const ids = rows.map((r) => r.id)
+  const costs = await movementCosts(db, key, ids, shop?.currency ?? null)
+  return rows.map((row) => {
+    const order = byId.get(row.orderId ?? '')
+    return {
+      ...row,
+      order: order && { number: order.number, channel: shop?.channels[order.channelId ?? ''] },
+      by: names.get(row.userId ?? ''),
+      purchase: purchases.get(purchaseOf(row) || ''),
+      cost: costs.get(row.id),
+    }
+  })
+}
+
 export function stockRoutes({ shopnex, db }: Deps) {
   const app = new Hono()
 
@@ -121,20 +160,14 @@ export function stockRoutes({ shopnex, db }: Deps) {
     // One more than is shown, to know whether there are older ones
     const found = await history(db, key, item.variantId, { limit: PAGE + 1, before })
     const rows = found.slice(0, PAGE)
-    // A reversal is of the purchase that it corrects
-    const purchaseOf = (m: Movement) => (m.type === 'purchase_reversed' ? m.correctsId : m.type === 'purchase' && m.id)
     const currency = await currencyOf(db, key)
     const ofItem = layersOf(key, item.variantId)
     const costs = pageOf(c, await db.$count(costLayers, ofItem), 'costs')
-    const [shop, names, byId, purchases, waiting, layers, changes, lastCostMinor] = await Promise.all([
+    const [shop, names, shown, [value], waiting, layers, changes, lastCostMinor] = await Promise.all([
       readShop(db, key),
       staffNames(db, key),
-      ordersOf(db, key, rows),
-      purchasesOf(
-        db,
-        key,
-        rows.flatMap((r) => purchaseOf(r) || []),
-      ),
+      explained(db, key, rows),
+      itemValues(db, key, currency, item.variantId),
       db
         .select()
         .from(outbox)
@@ -160,15 +193,8 @@ export function stockRoutes({ shopnex, db }: Deps) {
     return c.html(
       <VariantPage
         item={item}
-        rows={rows.map((row) => {
-          const order = byId.get(row.orderId ?? '')
-          return {
-            ...row,
-            order: order && { number: order.number, channel: shop?.channels[order.channelId ?? ''] },
-            by: names.get(row.userId ?? ''),
-            purchase: purchases.get(purchaseOf(row) || ''),
-          }
-        })}
+        value={value}
+        rows={shown}
         waiting={waiting.map((c) => ({ delta: c.delta, name: changeName(c) }))}
         layers={layers}
         layerPage={costs.page}
@@ -183,6 +209,33 @@ export function stockRoutes({ shopnex, db }: Deps) {
         zone={zoneOf(c)}
       />,
     )
+  })
+
+  app.get('/export/stock/:file{[^/]+\\.csv}', async (c) => {
+    const key = keyOf(await shopnex.authenticate(c))
+    const item = await findVariant(db, key, c.req.param('file').slice(0, -'.csv'.length))
+    if (!item) return notFound(c)
+    const date = csvDates(zoneOf(c) ?? 'UTC')
+    const found = await history(db, key, item.variantId, ALL)
+    const rows: HistoryRow[] = []
+    // Postgres takes 65,535 values in a query
+    for (let i = 0; i < found.length; i += EXPLAINED)
+      rows.push(...(await explained(db, key, found.slice(i, i + EXPLAINED))))
+    const t = text.variant
+    const header = [t.date, t.type, t.quantity, t.balance, t.unitCost, text.reports.unknownUnits, text.reports.currency]
+    return sendCsv(c, 'stock-history', [
+      [...header, t.source],
+      ...rows.map((row) => [
+        row.liveAt ? date(row.liveAt) : when(row),
+        text.types[row.type],
+        row.quantity,
+        row.balance,
+        row.cost?.unitMinor == null ? null : csvAmount(row.cost.unitMinor, row.cost.currency),
+        row.cost?.unknownUnits ?? null,
+        row.cost?.currency ?? null,
+        explain(row) ?? null,
+      ]),
+    ])
   })
 
   app.post('/api/adjust', async (c) => {

@@ -4,12 +4,12 @@ import { Banner, Inline, Page, Text } from '@shopnex/app/ui'
 import { formatMoney } from '@shopnex/storefront-sdk/money'
 import { text } from '../text'
 
-// The tab of a later part (reports) is added here when its page exists
 const TABS = [
   { id: 'overview', href: '/' },
   { id: 'stock', href: '/stock' },
   { id: 'purchaseOrders', href: '/purchase-orders' },
   { id: 'suppliers', href: '/suppliers' },
+  { id: 'reports', href: '/reports' },
   { id: 'settings', href: '/settings' },
 ] as const
 export type Tab = (typeof TABS)[number]['id']
@@ -27,6 +27,8 @@ const styles = `
 .inv-table tbody th { font-weight: 500; }
 .inv-table .inv-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .inv-date { white-space: nowrap; }
+.inv-note { display: block; font-size: .8rem; font-weight: 400; letter-spacing: 0; color: var(--muted-fg); }
+.inv-stats { display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
 .inv-search { display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-end; }
 .inv-search .sx-field { flex: 1 1 14rem; }
 `
@@ -117,6 +119,18 @@ export const NeedName = () => (
       {text.openSettings}
     </a>
   </Banner>
+)
+
+/** A figure that costs are part of, with how many units have no known cost. `known` false: none of them has, so there is no figure */
+export const Figure = ({
+  known,
+  unknownUnits,
+  children,
+}: PropsWithChildren<{ known: boolean; unknownUnits: number }>) => (
+  <>
+    {known && children}
+    {unknownUnits > 0 && <span class="inv-note">{text.costs.unknownFor(unknownUnits)}</span>}
+  </>
 )
 
 /** With costs that are typed: they are refused when the shop has another currency by the time they are sent */

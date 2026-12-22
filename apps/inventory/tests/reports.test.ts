@@ -5,7 +5,16 @@ import { type ShopKey, type Tx, withShop } from '../src/db'
 import { type NewMovement, post } from '../src/ledger'
 import { setUnitCosts, writeOff } from '../src/opening-costs'
 import { type StoreOrder, saveOrder } from '../src/orders'
-import { type Filter, allMovements, byChannel, byOrder, byProduct, stockValue, summary } from '../src/reports'
+import {
+  type Filter,
+  allMovements,
+  byChannel,
+  byOrder,
+  byProduct,
+  currenciesOf,
+  stockValue,
+  summary,
+} from '../src/reports'
 import { movements, outbox, receiptLines, shops, variants } from '../src/schema'
 import { costingFailures, testDatabase } from './db'
 import { order } from './fake-shop'
@@ -122,7 +131,7 @@ test('unknown cost is counted in units, and margin says so', async () => {
   const { costMinor, unknownUnits, marginPercent } = await sum()
   assert.deepEqual([costMinor, unknownUnits, marginPercent], [200, 1 + 4 + 5 + 6, 98.9])
   const nothing = await sell([{ variantId: 'b', quantity: 1 }], { ...refund(1000), currency: 'OMR' })
-  const [row] = await byOrder(database.db, key, { ...all, currency: 'OMR' }, page)
+  const [row] = await byOrder(database.db, key, { ...all, currency: 'OMR' })
   assert.deepEqual([row!.orderId, row!.refundsMinor, row!.marginPercent], [nothing, 1000, null])
 })
 
@@ -164,9 +173,9 @@ test('orders, channels and the summary add up to the same totals', async () => {
   await randomShop()
   const expected = totals([await sum()], FIGURES)
   assert.ok(expected.every((n) => n !== 0))
-  const pages = await Promise.all([0, 25, 50].map((offset) => byOrder(database.db, key, all, { limit: 25, offset })))
-  assert.equal(new Set(pages.flat().map((o) => o.orderId)).size, 60)
-  assert.deepEqual(totals(pages.flat(), FIGURES), expected)
+  const rows = await byOrder(database.db, key, all)
+  assert.equal(new Set(rows.map((o) => o.orderId)).size, 60)
+  assert.deepEqual(totals(rows, FIGURES), expected)
   const channels = await byChannel(database.db, key, all)
   assert.deepEqual(totals(channels, FIGURES), expected)
   assert.deepEqual(new Map(channels.map((c) => [c.channelId, c.channelName])), new Map([['web', 'Website'], ['gone', null], [null, null]])) // prettier-ignore
@@ -174,7 +183,7 @@ test('orders, channels and the summary add up to the same totals', async () => {
 
 test('product costs add up to order costs', async () => {
   await randomShop()
-  const products = await byProduct(database.db, key, all, page)
+  const products = await byProduct(database.db, key, all)
   const names = ['revenueMinor', 'costMinor', 'unknownUnits'] as const
   assert.deepEqual(totals(products, names), totals([await sum()], names))
   assert.deepEqual(products.map((p) => p.title).sort(), ['Cap', 'Item', 'Shirt'])
@@ -189,11 +198,12 @@ test('two currencies are never added together', async () => {
   await sell([{ variantId: 'b', quantity: 1, unitPriceCents: 5000 }], { currency: 'USD' })
   await add('b', -1, { type: 'lost' })
   const figures = async (currency: string) => {
-    const { revenueMinor, costMinor, lossesMinor, lossUnknownUnits, currencies } = await sum({ ...all, currency })
-    return [revenueMinor, costMinor, lossesMinor, lossUnknownUnits, currencies]
+    const { revenueMinor, costMinor, lossesMinor, lossUnknownUnits } = await sum({ ...all, currency })
+    return [revenueMinor, costMinor, lossesMinor, lossUnknownUnits]
   }
-  assert.deepEqual(await figures('PKR'), [1000, 100, 100, 0, ['PKR', 'USD']])
-  assert.deepEqual(await figures('USD'), [5000, 700, 700, 0, ['PKR', 'USD']])
+  assert.deepEqual(await figures('PKR'), [1000, 100, 100, 0])
+  assert.deepEqual(await figures('USD'), [5000, 700, 700, 0])
+  assert.deepEqual(await currenciesOf(database.db, key), ['PKR', 'USD'])
 })
 
 test('losses: written off removals by that date, never corrections; store edits apart', async () => {
@@ -251,9 +261,9 @@ test('an order from before the install is in no report, also when a later webhoo
   await sell([{ variantId: 'a', quantity: 1 }], { createdAt: '2025-12-31T23:59:59.000Z', currency: 'USD' }, false)
   const { db } = database
   const f = { ...all, from: '2025-01-01', currency: 'USD' }
-  const { revenueMinor, unknownUnits, currencies } = await sum(f)
-  assert.deepEqual([revenueMinor, unknownUnits, currencies], [0, 0, []])
-  const lists = [await byOrder(db, key, f, page), await byChannel(db, key, f), await byProduct(db, key, f, page)]
+  const { revenueMinor, unknownUnits } = await sum(f)
+  assert.deepEqual([revenueMinor, unknownUnits, await currenciesOf(db, key)], [0, 0, []])
+  const lists = [await byOrder(db, key, f), await byChannel(db, key, f), await byProduct(db, key, f)]
   assert.deepEqual(lists, [[], [], []])
 })
 
@@ -269,9 +279,9 @@ test('two shops with the same variants and orders stay apart', async () => {
   }
   const reports = async () => [
     await sum(),
-    await byOrder(db, key, all, page),
+    await byOrder(db, key, all),
     await byChannel(db, key, all),
-    await byProduct(db, key, all, page),
+    await byProduct(db, key, all),
     await stockValue(db, key),
     await allMovements(db, key, all, page),
   ]
