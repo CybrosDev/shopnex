@@ -1,14 +1,17 @@
 import { Badge, Button, Card, Form, Inline, Panel, Stat, Text, TextField } from '@shopnex/app/ui'
 import { formatMoney, moneyAmount } from '@shopnex/storefront-sdk/money'
-import { type PurchaseOrder, type PurchaseOrderLine, isOpen } from '../purchasing'
+import { refusalText } from '../outbox'
+import { type PurchaseOrder, type PurchaseOrderLine, canReceive, isOpen } from '../purchasing'
+import type { LineState, Receipt, ReceiptLine } from '../receiving'
 import { text } from '../text'
-import { type Item, Layout, Table, formatDate, itemName, number } from './layout'
+import { type Item, ItemLink, Layout, LinkButton, Table, formatDate, itemName, number } from './layout'
 import { StatusBadge } from './purchase-orders'
 
 /** A variant that can be added, with its latest unit cost if that is known */
 export type Found = Item & { lastCostMinor: number | null }
 
 const t = text.purchaseOrder
+const r = text.receiving
 
 function LineForm({
   order,
@@ -35,9 +38,46 @@ function LineForm({
   )
 }
 
+const TONES = {
+  waiting: 'warning',
+  received: 'success',
+  refused: 'critical',
+  reversing: 'warning',
+  reversed: 'default',
+} as const satisfies Record<LineState, string>
+
+function LineStatus({ line }: { line: ReceiptLine }) {
+  const { state, refusal } = line
+  const path = `/api/receipt-lines/${line.id}`
+  return (
+    <>
+      <Badge tone={TONES[state]}>{r.states[state]}</Badge>
+      {refusal && <Text tone="subdued">{refusalText(state === 'refused' ? 'receipt' : 'reversal', refusal)}</Text>}
+      {(state === 'received' || state === 'refused') && (
+        <Inline>
+          {state === 'refused' && (
+            <Button variant="secondary" action={`${path}/retry`} reload>
+              {r.retry}
+            </Button>
+          )}
+          <Button
+            variant="plain"
+            action={`${path}/reverse`}
+            confirm={{ title: r.reverseTitle, message: r.reverseHelp, label: r.reverse }}
+            reload
+          >
+            {r.reverse}
+          </Button>
+        </Inline>
+      )}
+    </>
+  )
+}
+
 export function PurchaseOrderPage({
   order,
   lines,
+  receipts,
   by,
   q,
   found,
@@ -46,6 +86,7 @@ export function PurchaseOrderPage({
 }: {
   order: PurchaseOrder
   lines: PurchaseOrderLine[]
+  receipts: (Omit<Receipt, 'lines'> & { by?: string; lines: (ReceiptLine & { item: Item })[] })[]
   /** Who made it */
   by?: string
   q: string
@@ -78,6 +119,11 @@ export function PurchaseOrderPage({
             .filter(Boolean)
             .join(' · ')}
         </Text>
+        {canReceive(order.status) && (
+          <Inline>
+            <LinkButton href={`${here}/receive`}>{open ? r.receive : r.receiveMore}</LinkButton>
+          </Inline>
+        )}
         {open && lines.every((l) => l.received === 0) && (
           <Inline>
             {order.status === 'draft' && (
@@ -145,6 +191,42 @@ export function PurchaseOrderPage({
           </Table>
         )}
       </Card>
+      {receipts.map((receipt) => (
+        <Card
+          title={r.receipt(formatDate(receipt.receivedAt, zone))}
+          description={[receipt.by, receipt.note].filter(Boolean).join(': ')}
+        >
+          <Text tone="subdued">
+            {r.costs(price(receipt.freightMinor), price(receipt.dutyMinor), price(receipt.otherMinor))}
+          </Text>
+          <Table
+            label={r.receipt(formatDate(receipt.receivedAt, zone))}
+            columns={[
+              { label: text.stock.product },
+              { label: t.quantity, number: true },
+              { label: r.goods, number: true },
+              { label: r.share, number: true },
+              { label: t.unitCost, number: true },
+              { label: r.state },
+            ]}
+          >
+            {receipt.lines.map((line) => (
+              <tr>
+                <th scope="row">
+                  <ItemLink item={line.item} />
+                </th>
+                <td class="inv-num">{number(line.quantity)}</td>
+                <td class="inv-num">{price(line.goodsMinor)}</td>
+                <td class="inv-num">{price(line.extraMinor)}</td>
+                <td class="inv-num">{price(Math.round((line.goodsMinor + line.extraMinor) / line.quantity))}</td>
+                <td>
+                  <LineStatus line={line} />
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+      ))}
       {open && (
         <Card title={t.addItems}>
           <form action={here} data-nav class="inv-search" role="search">

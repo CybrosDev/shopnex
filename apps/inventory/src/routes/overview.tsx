@@ -8,8 +8,9 @@ import { checkReason, resolveOverwrite, settleRemoved } from '../adjustments'
 import { type Db, type ShopKey, withShop } from '../db'
 import { acceptDrift, differenceNow, openDrifts } from '../drift'
 import { log } from '../log'
-import type { Refusal } from '../outbox'
+import { type Change, type Refusal, refusalText } from '../outbox'
 import { type OverviewData, OverviewPage, SHOWN, SetupPage } from '../pages/overview'
+import { purchasesOf } from '../receiving'
 import { drifts, movements, outbox } from '../schema'
 import { setUp } from '../sync'
 import { text } from '../text'
@@ -17,6 +18,7 @@ import {
   type Deps,
   UUID,
   answer,
+  changeName,
   findItems,
   keyOf,
   notFound,
@@ -155,7 +157,11 @@ async function readOverview(db: Db, key: ShopKey, names: Map<string, string>): P
         eq(outbox.shopId, key.shopId),
         or(
           eq(outbox.status, 'pending'),
-          and(eq(outbox.status, 'refused'), gt(outbox.createdAt, sql`now() - ${REFUSED_DAYS} * interval '1 day'`)),
+          and(
+            eq(outbox.status, 'refused'),
+            // The units of a receipt are on the books until staff act on it
+            or(eq(outbox.kind, 'receipt'), gt(outbox.createdAt, sql`now() - ${REFUSED_DAYS} * interval '1 day'`)),
+          ),
         ),
       ),
     )
@@ -172,21 +178,27 @@ async function readOverview(db: Db, key: ShopKey, names: Map<string, string>): P
     [...open, ...reviews, ...changes].map((r) => r.variantId),
   )
 
+  const purchases = await purchasesOf(
+    db,
+    key,
+    changes.filter((c) => c.kind === 'receipt' || c.kind === 'reversal').flatMap((c) => c.movementId ?? []),
+  )
+
   const toReview = reviews.map((r) => ({ ...r, item: item(r.variantId), at: r.liveAt ?? r.recordedAt }))
   const openIds = new Set(reviews.map((r) => r.id))
   const waiting = changes.filter((c) => c.status === 'pending')
   const restoring = new Set(waiting.map((c) => c.movementId))
-  const change = (c: (typeof changes)[number]) => {
-    const { type } = c.detail as { type?: keyof typeof text.types }
-    return {
-      id: c.id,
-      item: item(c.variantId),
-      delta: c.delta,
-      reason: type ? text.types[type] : text.overview.restoreChange,
-      by: names.get(c.userId ?? ''),
-      at: c.createdAt,
-    }
-  }
+  const change = (c: Change) => ({
+    id: c.id,
+    item: item(c.variantId),
+    delta: c.delta,
+    reason: changeName(c),
+    order: purchases.get(c.movementId ?? ''),
+    by: names.get(c.userId ?? ''),
+    at: c.createdAt,
+  })
+  const refused = changes.filter((c) => c.status === 'refused')
+  const refusedChange = (c: Change) => ({ ...change(c), why: refusalText(c.kind, c.refusal as Refusal) })
   return {
     // An event applied since the check may have explained it
     drifts: open
@@ -197,9 +209,12 @@ async function readOverview(db: Db, key: ShopKey, names: Map<string, string>): P
       .map((r) => ({ ...r, restoring: restoring.has(r.id) })),
     removed: toReview.filter((r) => r.review === 'variant_removed').map((r) => ({ ...r, units: -r.change })),
     waiting: waiting.map(change),
-    refused: changes
+    refused: refused
       // A refused restore no longer matters once its edit was settled
-      .filter((c) => c.status === 'refused' && (!c.movementId || openIds.has(c.movementId)))
-      .map((c) => ({ ...change(c), refusal: c.refusal as Refusal })),
+      .filter((c) => c.kind !== 'receipt' && (c.kind !== 'restore' || openIds.has(c.movementId!)))
+      .map(refusedChange),
+    refusedReceipts: refused
+      .filter((c) => c.kind === 'receipt' && purchases.get(c.movementId!)?.state === 'refused')
+      .map(refusedChange),
   }
 }

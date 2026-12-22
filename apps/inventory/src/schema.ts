@@ -388,3 +388,42 @@ export const purchaseOrderLines = inventory.table(
   },
   (t) => [unique('purchase_order_lines_variant_key').on(t.instance, t.shopId, t.purchaseOrderId, t.variantId)],
 )
+
+// Goods that arrived for a purchase order, in one go
+export const receipts = inventory.table(
+  'receipts',
+  {
+    // The `requestId` of the form that made it, so a form sent twice receives once
+    id: uuid().primaryKey(),
+    ...key,
+    purchaseOrderId: uuid('purchase_order_id').notNull(),
+    locationId: uuid('location_id').notNull(),
+    receivedAt: at('received_at').notNull().defaultNow(),
+    // Extra costs, in the order's currency. The lines hold their shares
+    freightMinor: money('freight_minor').notNull(),
+    dutyMinor: money('duty_minor').notNull(),
+    otherMinor: money('other_minor').notNull(),
+    note: text(),
+    userId: text('user_id').notNull(),
+  },
+  (t) => [index('receipts_order_idx').on(t.instance, t.shopId, t.purchaseOrderId)],
+)
+
+// `id` is also the outbox row that gives the units to the store. The row that takes them back has the id of the movement
+export const receiptLines = inventory.table(
+  'receipt_lines',
+  {
+    id: uuid().primaryKey(),
+    ...key,
+    receiptId: uuid('receipt_id').notNull(),
+    purchaseOrderLineId: uuid('purchase_order_line_id').notNull(),
+    variantId: text('variant_id').notNull(),
+    quantity: integer().notNull(),
+    // What the units cost, and their share of the receipt's extra costs
+    goodsMinor: money('goods_minor').notNull(),
+    extraMinor: money('extra_minor').notNull(),
+    movementId: uuid('movement_id').notNull().unique(),
+    reversedAt: at('reversed_at'),
+  },
+  (t) => [index('receipt_lines_receipt_idx').on(t.instance, t.shopId, t.receiptId)],
+)

@@ -5,7 +5,7 @@ import type { ShopnexApp } from '@shopnex/app'
 import { Card, Text } from '@shopnex/app/ui'
 import type { Db, ShopKey, Tx } from '../db'
 import { InputError } from '../input'
-import type { PushResult } from '../outbox'
+import { type Change, type Kind, type PushResult, refusalText } from '../outbox'
 import { type Item, Layout, type Tab } from '../pages/layout'
 import { orderLines, shops, users, variants } from '../schema'
 import { text } from '../text'
@@ -18,11 +18,12 @@ export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export const keyOf = ({ instance, shopId }: ShopKey): ShopKey => ({ instance, shopId })
 
-/** What a form sent, trimmed. A field that is missing or no text is empty. Postgres cannot store the character 0 */
+/** What a form sent, trimmed. A ticked checkbox is "on", a field that is missing or no text is empty. Postgres cannot store the character 0 */
 export async function readForm(c: Context): Promise<(name: string) => string> {
   const body = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>
   return (name) => {
     const value = body[name]
+    if (value === true) return 'on'
     return typeof value === 'string' ? value.replaceAll('\0', '').trim() : ''
   }
 }
@@ -43,10 +44,19 @@ export const notFoundPage = (c: Context, tab: Tab = 'stock') =>
     404,
   )
 
+/** What a stock change is called, as in the history */
+export function changeName({ kind, detail }: Pick<Change, 'kind' | 'detail'>): string {
+  if (kind === 'receipt') return text.types.purchase
+  if (kind === 'reversal') return text.types.purchase_reversed
+  if (kind === 'restore') return text.overview.restoreChange
+  return text.types[(detail as { type: keyof typeof text.types }).type]
+}
+
 /** Tells staff what became of a change that was sent to the store */
-export function answer(c: Context, { status, refusal, available }: PushResult) {
+export function answer(c: Context, { status, refusal, available }: PushResult, kind: Kind = 'adjustment') {
   if (status !== 'refused') return c.json({ message: text.result[status] })
-  const error = available === undefined ? text.refused[refusal ?? 'INVALID'] : text.onlyLeft(available)
+  const smaller = kind !== 'reversal' && available !== undefined
+  const error = smaller ? text.onlyLeft(available) : refusalText(kind, refusal ?? 'INVALID')
   return c.json({ error }, 409)
 }
 

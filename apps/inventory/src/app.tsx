@@ -5,6 +5,7 @@
 //   GET  /stock/:variantId              The history of one, and the form that changes its stock
 //   GET  /purchase-orders               What was ordered, by status, and the form that makes an order
 //   GET  /purchase-orders/:id           One, with the search that adds items to it
+//   GET  /purchase-orders/:id/receive   The form for what arrived
 //   GET  /suppliers                     Who the shop buys from
 //   GET  /settings                      The person's name, the last stock check
 //   POST /api/adjust                    Change the stock of a variant
@@ -17,6 +18,9 @@
 //   POST /api/purchase-orders/:id/lines Add an item, or change its quantity and cost
 //   POST /api/purchase-orders/:id/lines/:lineId/remove
 //   POST /api/purchase-orders/:id/ordered, /cancelled
+//   POST /api/purchase-orders/:id/receive  Save what arrived, and add it to the store's stock
+//   POST /api/receipt-lines/:id/retry   Send a line that the store refused again
+//   POST /api/receipt-lines/:id/reverse Take a line back out of the stock
 //   POST /api/check-now                 Compare with the store now
 //   POST /api/name                      The person's name
 //   GET  /nav.js                        The script that moves between pages with a fresh session token

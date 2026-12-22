@@ -1,18 +1,28 @@
 import { Banner, Button, Card, Form, Inline, Select, Stack, Text, TextField } from '@shopnex/app/ui'
 import type { PropsWithChildren } from 'hono/jsx'
 import { reasonsFor } from '../adjustments'
-import type { Refusal } from '../outbox'
 import { text } from '../text'
-import { type Item, ItemLink, Layout, NeedName, formatDate, signed } from './layout'
+import { type Item, ItemLink, Layout, LinkButton, NeedName, formatDate, signed } from './layout'
 
-type Change = { id: string; item: Item; delta: number; reason: string; by?: string; at: Date }
+type Change = {
+  id: string
+  item: Item
+  delta: number
+  reason: string
+  by?: string
+  at: Date
+  /** The purchase order it belongs to */
+  order?: { orderId: string; number: string }
+}
 export type OverviewData = {
   drifts: { item: Item; difference: number; liveQuantity: number; since: Date }[]
   /** `change`: what the edit did to the stock */
   overwrites: { id: string; item: Item; change: number; at: Date; restoring: boolean }[]
   removed: { id: string; item: Item; units: number; at: Date }[]
   waiting: Change[]
-  refused: (Change & { refusal: Refusal })[]
+  refused: (Change & { why: string })[]
+  /** Units of a receipt that the store does not have */
+  refusedReceipts: (Change & { why: string })[]
 }
 
 const t = text.overview
@@ -58,12 +68,27 @@ export function OverviewPage({
   canAdjust: boolean
   zone?: string
 }) {
-  const { drifts, overwrites, removed, waiting, refused } = data
+  const { drifts, overwrites, removed, waiting, refused, refusedReceipts } = data
   const toSettle = drifts.length + overwrites.length + removed.length
-  const line = (c: Change) => [signed(c.delta), c.reason, c.by, formatDate(c.at, zone)].filter(Boolean).join(' · ')
+  const line = (c: Change) =>
+    [signed(c.delta), c.reason, c.order?.number, c.by, formatDate(c.at, zone)].filter(Boolean).join(' · ')
+  const refusedChange = (c: Change & { why: string }) => (
+    <>
+      <Text strong>
+        <ItemLink item={c.item} />
+      </Text>
+      <Text>{line(c)}</Text>
+      <Text>{c.why}</Text>
+      {c.order && (
+        <Inline>
+          <LinkButton href={`/purchase-orders/${c.order.orderId}`}>{t.openOrder(c.order.number)}</LinkButton>
+        </Inline>
+      )}
+    </>
+  )
   return (
     <Layout tab="overview" title={text.title}>
-      {toSettle + waiting.length + refused.length === 0 && (
+      {toSettle + waiting.length + refused.length + refusedReceipts.length === 0 && (
         <Card>
           <Text tone="subdued">{t.empty}</Text>
         </Card>
@@ -139,6 +164,9 @@ export function OverviewPage({
           </>
         )}
       </Section>
+      <Section title={t.refusedReceipts} help={t.refusedReceiptsHelp} rows={refusedReceipts}>
+        {refusedChange}
+      </Section>
       <Section title={t.waiting} help={t.waitingHelp} rows={waiting}>
         {(c) => (
           <>
@@ -150,15 +178,7 @@ export function OverviewPage({
         )}
       </Section>
       <Section title={t.refused} help={t.refusedHelp} rows={refused}>
-        {(c) => (
-          <>
-            <Text strong>
-              <ItemLink item={c.item} />
-            </Text>
-            <Text>{line(c)}</Text>
-            <Text>{text.refused[c.refusal]}</Text>
-          </>
-        )}
+        {refusedChange}
       </Section>
     </Layout>
   )

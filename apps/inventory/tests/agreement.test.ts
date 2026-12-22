@@ -10,7 +10,18 @@ import type { StoreEvent } from '../src/events'
 import { processInbox, receive } from '../src/inbox'
 import { balance } from '../src/ledger'
 import { pushDue } from '../src/outbox'
-import { costLayers, layerAllocations, movements, outbox, shops, variants } from '../src/schema'
+import { PurchasingError, createPurchaseOrder, saveLine, saveSupplier, setStatus } from '../src/purchasing'
+import { receive as receiveGoods, retryLine, reverseLine } from '../src/receiving'
+import {
+  costLayers,
+  layerAllocations,
+  movements,
+  outbox,
+  purchaseOrderLines,
+  receiptLines,
+  shops,
+  variants,
+} from '../src/schema'
 import { costingFailures, testDatabase } from './db'
 import { liveStore } from './live-store'
 
@@ -46,7 +57,7 @@ async function run(seed: number): Promise<string[]> {
   const { clock, products, orders, sent } = store
   const key: ShopKey = { instance: store.shop.instance, shopId: store.shop.shopId }
   await withShop(database.db, key, (tx) =>
-    tx.update(shops).set({ syncState: 'ready' }).where(eq(shops.shopId, key.shopId)),
+    tx.update(shops).set({ syncState: 'ready', currency: 'USD' }).where(eq(shops.shopId, key.shopId)),
   )
   const everyone = new Set<string>()
   const log: string[] = []
@@ -146,10 +157,38 @@ async function run(seed: number): Promise<string[]> {
     }
     return request(path, init)
   }
+  const supplier = await withShop(database.db, key, (tx) => saveSupplier(tx, key, { name: 'Supplier' }))
+  const receiveFor = async (variantId: string) => {
+    const by = { requestId: randomUUID(), userId: 'u1' }
+    const line = await withShop(database.db, key, async (tx) => {
+      const { id } = await createPurchaseOrder(tx, key, { ...by, supplierId: supplier.id })
+      await saveLine(tx, key, id, { variantId, quantity: 1 + chance(9), unitCostMinor: chance(1000) })
+      await setStatus(tx, key, id, 'ordered')
+      return (await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.purchaseOrderId, id)))[0]!
+    })
+    await receiveGoods(database.db, store.shop, {
+      ...by,
+      requestId: randomUUID(),
+      purchaseOrderId: line.purchaseOrderId,
+      lines: [{ lineId: line.id, quantity: line.quantity }],
+      freightMinor: chance(500),
+      dutyMinor: 0,
+      otherMinor: 0,
+      startTracking: [variantId],
+      allowMore: false,
+    })
+    return line.quantity
+  }
+  const received = () =>
+    database.db
+      .select({ id: receiptLines.id, variantId: receiptLines.variantId, quantity: receiptLines.quantity })
+      .from(receiptLines)
+      .innerJoin(movements, eq(movements.id, receiptLines.movementId))
+      .orderBy(movements.seq)
   const useApp = async () => {
     clock.at = new Date(+clock.at + 1)
     const kind = chance(12)
-    if (kind > 3) return
+    if (kind > 7) return
     fails = (['before', 'after'] as const)[chance(5)]
     const lost = fails ? `fails ${fails}` : ''
     if (kind === 0) {
@@ -164,6 +203,16 @@ async function run(seed: number): Promise<string[]> {
       if (!open) return
       const result = await resolveOverwrite(database.db, store.shop, open.id, 'restore', 'u1')
       log.push(`  restore ${open.variantId} ${open.quantity} ${JSON.stringify(result)} ${lost}`)
+    } else if (kind === 4 || kind === 5) {
+      const lines = await received()
+      const line = lines[chance(lines.length || 1)]
+      if (!line) return
+      const act = kind === 4 ? reverseLine : retryLine
+      const result = await act(database.db, store.shop, { receiptLineId: line.id, userId: 'u1' }).catch((e) => {
+        if (e instanceof PurchasingError) return e.message
+        throw e
+      })
+      log.push(`  ${act.name} ${line.variantId} ${line.quantity} ${JSON.stringify(result)} ${lost}`)
     } else {
       const known = await database.db
         .select()
@@ -172,6 +221,10 @@ async function run(seed: number): Promise<string[]> {
         .orderBy(variants.variantId)
       if (known.length === 0) return
       const { variantId } = known[chance(known.length)]!
+      if (kind > 5) {
+        log.push(`  receive ${variantId} ${await receiveFor(variantId)} ${lost}`)
+        return
+      }
       const quantity = (1 + chance(5)) * (chance(2) ? 1 : -1)
       const change = { requestId: randomUUID(), variantId, quantity, reason: 'recount', userId: 'u1' } as const
       const result = await adjust(database.db, store.shop, change)
@@ -206,6 +259,10 @@ async function run(seed: number): Promise<string[]> {
   }
   fails = undefined
   while ((await database.db.$count(outbox, eq(outbox.status, 'pending'))) > 0) await send()
+  // What the store refused is still in the ledger, until staff reverse it
+  const refused = await database.db.select().from(outbox).where(eq(outbox.status, 'refused'))
+  for (const { id, kind } of refused)
+    if (kind === 'receipt') await reverseLine(database.db, store.shop, { receiptLineId: id, userId: 'u1' })
   queue.push(...sent.splice(0))
   await deliver(queue.length)
   for (const wait of [SETTLE_MS, SETTLE_MS, GIVE_UP_MS]) {

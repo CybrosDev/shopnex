@@ -1,5 +1,5 @@
 // What the shop ordered from its suppliers: the list, one order, and what staff do to it.
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { formatMoney } from '@shopnex/storefront-sdk/money'
 import { latestUnitCost } from '../costing'
@@ -7,12 +7,16 @@ import { type Db, type ShopKey, withShop } from '../db'
 import { InputError, parsePrice, parseQuantity } from '../input'
 import { type Found, PurchaseOrderPage } from '../pages/purchase-order'
 import { PurchaseOrdersPage } from '../pages/purchase-orders'
+import { ReceivePage } from '../pages/receive'
 import { type PurchaseOrder, createPurchaseOrder, isOpen, removeLine, saveLine, setStatus } from '../purchasing'
+import { receiptsOf, receive, retryLine, reverseLine } from '../receiving'
 import { PO_STATUSES, purchaseOrderLines, purchaseOrders, suppliers, variants } from '../schema'
 import { text } from '../text'
 import {
   type Deps,
   UUID,
+  answer,
+  findItems,
   itemColumns,
   keyOf,
   matches,
@@ -21,6 +25,7 @@ import {
   pageOf,
   queryOf,
   readForm,
+  readNote,
   readShop,
   requireName,
   staffNames,
@@ -40,6 +45,19 @@ async function findOrder(db: Db, key: ShopKey, id: string): Promise<PurchaseOrde
     )
   return order
 }
+
+const linesOf = (db: Db, key: ShopKey, order: PurchaseOrder) =>
+  db
+    .select()
+    .from(purchaseOrderLines)
+    .where(
+      and(
+        eq(purchaseOrderLines.instance, key.instance),
+        eq(purchaseOrderLines.shopId, key.shopId),
+        eq(purchaseOrderLines.purchaseOrderId, order.id),
+      ),
+    )
+    .orderBy(asc(purchaseOrderLines.position))
 
 /** Items to add to an order, each with what it cost last. One more than is shown, to know whether there are more */
 async function search(db: Db, key: ShopKey, order: PurchaseOrder, q: string): Promise<Found[]> {
@@ -133,30 +151,60 @@ export function purchaseOrderRoutes({ shopnex, db }: Deps) {
     const order = await findOrder(db, key, c.req.param('id'))
     if (!order) return notFoundPage(c, 'purchaseOrders')
     const q = queryOf(c)
-    const [lines, names, found] = await Promise.all([
-      db
-        .select()
-        .from(purchaseOrderLines)
-        .where(
-          and(
-            eq(purchaseOrderLines.instance, key.instance),
-            eq(purchaseOrderLines.shopId, key.shopId),
-            eq(purchaseOrderLines.purchaseOrderId, order.id),
-          ),
-        )
-        .orderBy(asc(purchaseOrderLines.position)),
+    const [lines, names, found, receipts] = await Promise.all([
+      linesOf(db, key, order),
       staffNames(db, key),
       q && isOpen(order.status) ? search(db, key, order, q) : [],
+      receiptsOf(db, key, order.id),
     ])
+    // Not from the lines: one can be removed after what arrived for it was reversed
+    const arrived = receipts.flatMap((r) => r.lines.map((l) => l.variantId))
+    const item = await findItems(db, key, arrived)
     return c.html(
       <PurchaseOrderPage
         order={order}
         lines={lines}
+        receipts={receipts.map((r) => ({
+          ...r,
+          by: names.get(r.userId),
+          lines: r.lines.map((l) => ({ ...l, item: item(l.variantId) })),
+        }))}
         by={names.get(order.createdBy)}
         q={q}
         found={found.slice(0, FOUND)}
         more={found.length > FOUND}
         zone={zoneOf(c)}
+      />,
+    )
+  })
+
+  app.get('/purchase-orders/:id/receive', async (c) => {
+    const { userId, ...session } = await shopnex.authenticate(c)
+    const key = keyOf(session)
+    const order = await findOrder(db, key, c.req.param('id'))
+    if (!order) return notFoundPage(c, 'purchaseOrders')
+    const lines = await linesOf(db, key, order)
+    const ids = lines.map((l) => l.variantId)
+    const [known, shop, names] = await Promise.all([
+      db
+        .select({ id: variants.variantId, tracked: variants.tracked, removedAt: variants.removedAt })
+        .from(variants)
+        .where(
+          and(eq(variants.instance, key.instance), eq(variants.shopId, key.shopId), inArray(variants.variantId, ids)),
+        ),
+      readShop(db, key),
+      staffNames(db, key),
+    ])
+    const items = new Map(known.map((v) => [v.id, v]))
+    return c.html(
+      <ReceivePage
+        order={order}
+        lines={lines.map((line) => {
+          const item = items.get(line.variantId)
+          return { ...line, tracked: !!item?.tracked, removed: !item || item.removedAt !== null }
+        })}
+        named={names.has(userId)}
+        canAdjust={shop?.canAdjust ?? false}
       />,
     )
   })
@@ -198,6 +246,55 @@ export function purchaseOrderRoutes({ shopnex, db }: Deps) {
     await withShop(db, key, (tx) => removeLine(tx, key, id, lineId))
     return c.json({ message: text.purchaseOrder.removed })
   })
+
+  app.post('/api/purchase-orders/:id/receive', async (c) => {
+    const session = await shopnex.authenticate(c)
+    const key = keyOf(session)
+    const order = await findOrder(db, key, c.req.param('id'))
+    if (!order) return notFound(c)
+    await requireName(db, key, session.userId)
+    const form = await readForm(c)
+    const requestId = form('requestId')
+    if (!UUID.test(requestId)) throw new InputError(text.adjust.alreadySent)
+    const all = await linesOf(db, key, order)
+    const lines = all.map((line) => {
+      const typed = form(`qty.${line.id}`)
+      if (/^0*$/.test(typed)) return { lineId: line.id, quantity: 0 }
+      const quantity = parseQuantity(typed)
+      if ('error' in quantity) throw new InputError(`${line.title}: ${quantity.error}`)
+      return { lineId: line.id, quantity: quantity.value }
+    })
+    const cost = (name: string) => {
+      const price = parsePrice(form(name), order.currency)
+      if ('error' in price) throw new InputError(price.error)
+      return price.value ?? 0
+    }
+    await receive(db, session, {
+      requestId,
+      purchaseOrderId: order.id,
+      lines,
+      freightMinor: cost('freight'),
+      dutyMinor: cost('duty'),
+      otherMinor: cost('other'),
+      startTracking: all.map((l) => l.variantId).filter((id) => form(`track.${id}`)),
+      allowMore: form('allowMore') !== '',
+      note: readNote(form('note')),
+      userId: session.userId,
+    })
+    return c.json({ message: text.receiving.saved, open: `/purchase-orders/${order.id}` })
+  })
+
+  for (const [action, run, kind] of [
+    ['retry', retryLine, 'receipt'],
+    ['reverse', reverseLine, 'reversal'],
+  ] as const)
+    app.post(`/api/receipt-lines/:id/${action}`, async (c) => {
+      const session = await shopnex.authenticate(c)
+      const receiptLineId = c.req.param('id')
+      if (!UUID.test(receiptLineId)) return notFound(c)
+      await requireName(db, keyOf(session), session.userId)
+      return answer(c, await run(db, session, { receiptLineId, userId: session.userId }), kind)
+    })
 
   for (const to of ['ordered', 'cancelled'] as const)
     app.post(`/api/purchase-orders/:id/${to}`, async (c) => {

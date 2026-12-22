@@ -7,12 +7,14 @@ import { InputError, parseQuantity } from '../input'
 import { type Movement, history } from '../ledger'
 import { StockPage } from '../pages/stock'
 import { VariantPage } from '../pages/variant'
-import { orders, variants } from '../schema'
+import { purchasesOf } from '../receiving'
+import { orders, outbox, variants } from '../schema'
 import { text } from '../text'
 import {
   type Deps,
   UUID,
   answer,
+  changeName,
   itemColumns,
   keyOf,
   matches,
@@ -84,7 +86,30 @@ export function stockRoutes({ shopnex, db }: Deps) {
     // One more than is shown, to know whether there are older ones
     const found = await history(db, key, item.variantId, { limit: PAGE + 1, before })
     const rows = found.slice(0, PAGE)
-    const [shop, names, byId] = await Promise.all([readShop(db, key), staffNames(db, key), ordersOf(db, key, rows)])
+    // A reversal is of the purchase that it corrects
+    const purchaseOf = (m: Movement) => (m.type === 'purchase_reversed' ? m.correctsId : m.type === 'purchase' && m.id)
+    const [shop, names, byId, purchases, waiting] = await Promise.all([
+      readShop(db, key),
+      staffNames(db, key),
+      ordersOf(db, key, rows),
+      purchasesOf(
+        db,
+        key,
+        rows.flatMap((r) => purchaseOf(r) || []),
+      ),
+      db
+        .select()
+        .from(outbox)
+        .where(
+          and(
+            eq(outbox.instance, key.instance),
+            eq(outbox.shopId, key.shopId),
+            eq(outbox.variantId, item.variantId),
+            eq(outbox.status, 'pending'),
+          ),
+        )
+        .orderBy(asc(outbox.createdAt)),
+    ])
     return c.html(
       <VariantPage
         item={item}
@@ -94,8 +119,10 @@ export function stockRoutes({ shopnex, db }: Deps) {
             ...row,
             order: order && { number: order.number, channel: shop?.channels[order.channelId ?? ''] },
             by: names.get(row.userId ?? ''),
+            purchase: purchases.get(purchaseOf(row) || ''),
           }
         })}
+        waiting={waiting.map((c) => ({ delta: c.delta, name: changeName(c) }))}
         paged={before !== undefined}
         older={found.length > PAGE ? rows.at(-1)!.seq : undefined}
         named={names.has(userId)}

@@ -5,7 +5,7 @@ import type { ShopKey, Tx } from './db'
 import { parseQuantity } from './input'
 import { itemName } from './pages/layout'
 import { itemColumns } from './routes/shared'
-import { type PoStatus, purchaseOrderLines, purchaseOrders, shops, suppliers, variants } from './schema'
+import { type PoStatus, purchaseOrderLines, purchaseOrders, receiptLines, shops, suppliers, variants } from './schema'
 import { text } from './text'
 
 export type { PoStatus }
@@ -100,7 +100,7 @@ export async function createPurchaseOrder(
   return order!
 }
 
-async function orderWithLines(tx: Tx, key: ShopKey, poId: string) {
+export async function orderWithLines(tx: Tx, key: ShopKey, poId: string) {
   const [order] = await tx.select().from(purchaseOrders).where(ofOrder(key, poId))
   if (!order) throw missing()
   const lines = await tx
@@ -111,6 +111,9 @@ async function orderWithLines(tx: Tx, key: ShopKey, poId: string) {
   return { order, lines }
 }
 
+/** Whether goods may arrive for it. For one that is complete, more than was ordered */
+export const canReceive = (status: PoStatus): boolean => status !== 'draft' && status !== 'cancelled'
+
 /** Whether lines may still be added, changed and removed */
 export const isOpen = (status: PoStatus): boolean => status !== 'received' && status !== 'cancelled'
 
@@ -120,7 +123,7 @@ async function openOrder(tx: Tx, key: ShopKey, poId: string) {
   return found
 }
 
-/** Fewer units on order can mean that all of them arrived */
+/** Fewer units on order, and more that arrived, can mean that the order is complete */
 async function updateStatus(tx: Tx, key: ShopKey, poId: string): Promise<void> {
   const { order, lines } = await orderWithLines(tx, key, poId)
   if (order.status === 'draft') return
@@ -189,6 +192,39 @@ export async function removeLine(tx: Tx, key: ShopKey, poId: string, lineId: str
   if (order.status !== 'draft' && lines.length === 1) throw new PurchasingError(409, text.purchasing.lastLine)
   await tx.delete(purchaseOrderLines).where(and(ofLines(key, poId), eq(purchaseOrderLines.id, lineId)))
   await updateStatus(tx, key, poId)
+}
+
+/** Counts units that arrived for a line, or that go back when below zero */
+export async function addReceived(tx: Tx, key: ShopKey, lineId: string, units: number): Promise<void> {
+  const [line] = await tx
+    .update(purchaseOrderLines)
+    .set({ received: sql`${purchaseOrderLines.received} + ${units}` })
+    .where(
+      and(
+        eq(purchaseOrderLines.instance, key.instance),
+        eq(purchaseOrderLines.shopId, key.shopId),
+        eq(purchaseOrderLines.id, lineId),
+      ),
+    )
+    .returning({ poId: purchaseOrderLines.purchaseOrderId })
+  await updateStatus(tx, key, line!.poId)
+}
+
+/** Marks the receipt line of a purchase as reversed: its units count as not received. Does nothing the second time */
+export async function markReversed(tx: Tx, key: ShopKey, movementId: string): Promise<void> {
+  const [line] = await tx
+    .update(receiptLines)
+    .set({ reversedAt: new Date() })
+    .where(
+      and(
+        eq(receiptLines.instance, key.instance),
+        eq(receiptLines.shopId, key.shopId),
+        eq(receiptLines.movementId, movementId),
+        isNull(receiptLines.reversedAt),
+      ),
+    )
+    .returning()
+  if (line) await addReceived(tx, key, line.purchaseOrderLineId, -line.quantity)
 }
 
 /** Marks a draft as ordered, or cancels an order of which nothing arrived. The same again does nothing */

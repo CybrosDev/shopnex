@@ -173,7 +173,7 @@ async function costMovement(of: Of, m: Movement): Promise<void> {
   } else if (m.type === 'correction' && m.correctsId) units = await correct(of, m, m.correctsId)
   else if (m.type === 'purchase_reversed' && m.correctsId) {
     const [layer] = await layersOf(of, [m.correctsId])
-    if (layer) units = await allocate(of, m.id, layer, units)
+    if (layer) units = await takeBack(of, m.id, layer, units)
   }
   if (units === 0) return
   if (m.quantity > 0) await addLayer(of, m, units)
@@ -294,6 +294,30 @@ async function takeOldest(of: Of, movementId: string, units: number): Promise<nu
 async function take(of: Of, movementId: string, units: number): Promise<void> {
   const quantity = await takeOldest(of, movementId, units)
   if (quantity > 0) await of.tx.insert(layerAllocations).values({ ...of.key, movementId, quantity })
+}
+
+/**
+ * Takes the units of a purchase out again. Those sold from it meanwhile must have been other units, as these all went back:
+ * who took them takes from the other stock instead. So the reversal costs what the purchase did. Returns as `allocate`.
+ */
+async function takeBack(of: Of, movementId: string, layer: Layer, units: number): Promise<number> {
+  const taken = await of.tx
+    .select()
+    .from(layerAllocations)
+    .where(and(ofShop(layerAllocations, of.key), eq(layerAllocations.layerId, layer.id)))
+    .orderBy(desc(layerAllocations.seq))
+  let { remaining } = layer
+  const moved: { movementId: string; quantity: number }[] = []
+  for (const allocation of taken) {
+    const quantity = Math.min(units - remaining, allocation.quantity)
+    if (quantity <= 0) break
+    await lower(of, allocation, quantity)
+    remaining += quantity
+    moved.unshift({ movementId: allocation.movementId, quantity })
+  }
+  const needed = await allocate(of, movementId, { ...layer, remaining }, units)
+  for (const m of moved) await take(of, m.movementId, m.quantity)
+  return needed
 }
 
 /** Lowers an allocation, or deletes it when nothing is left of it */

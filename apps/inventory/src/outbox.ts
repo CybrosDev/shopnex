@@ -8,11 +8,12 @@ import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { applyAdjusted, reviewReadings } from './events'
 import { type NewMovement, postEvent, setLive } from './ledger'
 import { log } from './log'
+import { markReversed } from './purchasing'
 import { movements, outbox } from './schema'
 import { text } from './text'
 
-type Row = typeof outbox.$inferSelect
-export type Kind = 'adjustment' | 'restore'
+export type Change = typeof outbox.$inferSelect
+export type Kind = Change['kind']
 /** NOT_FOUND, NOT_TRACKED and INSUFFICIENT_STOCK are the store's. INVALID: it did not accept the request as such */
 export type Refusal = 'NOT_FOUND' | 'NOT_TRACKED' | 'INSUFFICIENT_STOCK' | 'INVALID'
 export type PushResult = {
@@ -27,6 +28,12 @@ type Answer =
   | { status: 'refused'; refusal: Refusal; available?: number }
   /** No clear answer: the store may or may not have applied it */
   | { status: 'unknown'; error?: unknown; httpStatus?: number }
+
+/** Why the store refused a change, and what to do about it */
+export function refusalText(kind: Kind, refusal: Refusal): string {
+  if (kind === 'receipt') return text.receiving.refused[refusal]
+  return kind === 'reversal' ? text.receiving.reversalRefused[refusal] : text.refused[refusal]
+}
 
 const RETRY_SECONDS = [5, 30, 120, 600]
 const NO_VARIANT = '00000000-0000-0000-0000-000000000000'
@@ -64,9 +71,9 @@ export async function enqueue(
 async function postChange(
   tx: Tx,
   key: ShopKey,
-  row: Row,
+  row: Change,
   { updatedAt: liveAt }: Result,
-  m: Pick<NewMovement, 'type' | 'note'>,
+  m: Pick<NewMovement, 'type' | 'note' | 'correctsId'>,
 ): Promise<void> {
   const { variantId, delta: quantity } = row
   const source = `outbox:${row.id}`
@@ -82,9 +89,19 @@ async function postChange(
 }
 
 /** What each kind of change does to the ledger once the store applied it */
-export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Row, result: Result) => Promise<void>> = {
+export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Change, result: Result) => Promise<void>> = {
   adjustment: (tx, key, row, result) =>
     postChange(tx, key, row, result, row.detail as Pick<NewMovement, 'type' | 'note'>),
+  // Recorded when the units arrived. Only its time was missing
+  async receipt(tx, key, row, { updatedAt }) {
+    await setLive(tx, key, row.movementId!, updatedAt)
+    await reviewReadings(tx, key, row.variantId, updatedAt)
+  },
+  async reversal(tx, key, row, result) {
+    const purchaseId = row.movementId!
+    await postChange(tx, key, row, result, { type: 'purchase_reversed', correctsId: purchaseId })
+    await markReversed(tx, key, purchaseId)
+  },
   async restore(tx, key, row, result) {
     await postChange(tx, key, row, result, { type: 'store_edit', note: text.notes.restored })
     await tx
@@ -195,14 +212,14 @@ async function sendRow(db: Db, shop: ShopContext, id: string, now: Date): Promis
       .where(and(ofRow(key, id), eq(outbox.status, 'pending')))
       .returning({ id: outbox.id })
     if (!pending) return
-    await onDone[row.kind as Kind](tx, key, row, result)
+    await onDone[row.kind](tx, key, row, result)
     // The read of the products skips a variant with newer news than its own. The webhook, which waits for it, does this too
     if (syncState === 'ready') await applyAdjusted(tx, key, variantId, result.inventoryQuantity, result.updatedAt)
   })
   return { status: 'done' }
 }
 
-const postpone = (db: Db, key: ShopKey, { id, attempts }: Pick<Row, 'id' | 'attempts'>, now: Date) =>
+const postpone = (db: Db, key: ShopKey, { id, attempts }: Pick<Change, 'id' | 'attempts'>, now: Date) =>
   db
     .update(outbox)
     .set({
