@@ -1,0 +1,26 @@
+# Inventory app on Dokploy, next to the GetStore stack (deploy/getstore). Compose Path ./deploy/inventory/docker-compose.yml.
+# Environment: INVENTORY_APP_URL, INVENTORY_CLIENT_ID, INVENTORY_APP_KEY, APP_DATABASE_URL (see apps/inventory/README.md).
+#   INVENTORY_VERSION (optional): sha-<commit> pins the image to that build, to roll back. Default: main
+# ONE process only: its queue and timers are in memory, so never run two copies. Compose replaces the container by
+# stopping the old one before it starts the new one, so a deploy never has both running. Do not add replicas.
+name: getstore-inventory
+
+services:
+  inventory:
+    extra_hosts: ['host.docker.internal:host-gateway'] # the server itself, where Postgres runs
+    image: ghcr.io/cybrosdev/getstore-inventory:${INVENTORY_VERSION:-main}
+    pull_policy: always
+    restart: unless-stopped
+    stop_grace_period: 30s
+    networks: [default, dokploy-network]
+    environment:
+      INVENTORY_APP_URL: ${INVENTORY_APP_URL:?Set INVENTORY_APP_URL, the public https address of this app}
+      INVENTORY_CLIENT_ID: ${INVENTORY_CLIENT_ID:?Set INVENTORY_CLIENT_ID, given when the app is registered}
+      INVENTORY_APP_KEY: ${INVENTORY_APP_KEY:?Set INVENTORY_APP_KEY, the private key given when the app is registered}
+      APP_DATABASE_URL: ${APP_DATABASE_URL:?Set APP_DATABASE_URL, a database of its own, e.g. postgres://inventory:pw@host.docker.internal:5432/inventory}
+      SHOPNEX_INTERNAL_URL: ${SHOPNEX_INTERNAL_URL:-}
+      PORT: 5400
+
+networks:
+  dokploy-network:
+    external: true

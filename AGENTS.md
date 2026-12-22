@@ -62,6 +62,12 @@ Urdu is ours; upstream has no right-to-left language. Both parts only touch page
 - Technical names: `@shopnex/*` packages, `create-shopnex`, environment variables, headers, routes, database names.
 - `LICENSE` and upstream's copyright notice.
 
+## Inventory app
+
+`apps/inventory/` is our own stock ledger app (its own service and database, never a core module). It is deployed from
+`deploy/inventory/` and `.github/workflows/inventory-image.yaml`; read `apps/inventory/README.md` first. It must run as one
+process, and it imports no core module.
+
 ## Design
 
 The design system is <https://claude.ai/artifact/63GQXo3br9d5TtPT18ELY3>. Read its `project/README.md` before any visual

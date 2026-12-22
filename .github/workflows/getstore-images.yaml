@@ -10,6 +10,9 @@ on:
     paths-ignore:
       - 'apps/docs/**'
       - '**/*.md'
+      - 'apps/inventory/**'
+      - 'deploy/inventory/**'
+      - '.github/workflows/inventory-image.yaml'
   workflow_dispatch:
 
 concurrency:
