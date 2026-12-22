@@ -9,7 +9,7 @@ import type { ShopContext } from '@shopnex/app'
 import type { Adjustment } from './adjustments'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { applyAdjusted, reviewReadings } from './events'
-import { type NewMovement, postEvent, setLive } from './ledger'
+import { type NewMovement, postEvent, postReading, setLive } from './ledger'
 import { log } from './log'
 import { markReversed } from './purchasing'
 import { movements, outbox } from './schema'
@@ -97,7 +97,16 @@ async function postChange(
 export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Change, result: Result) => Promise<void>> = {
   adjustment: (tx, key, row, result) => postChange(tx, key, row, result, row.detail as Adjustment),
   // Recorded when the units arrived. Only its time was missing
-  async receipt(tx, key, row, { updatedAt }) {
+  async receipt(tx, key, row, { inventoryQuantity, updatedAt }) {
+    // Counting starts with what was there before these units, so that no older order can explain a later difference
+    if (row.startTracking)
+      await postReading(tx, key, {
+        variantId: row.variantId,
+        liveQuantity: inventoryQuantity - row.delta,
+        readAt: new Date(+updatedAt - 1),
+        type: 'opening',
+        source: `start:${row.id}`,
+      })
     await setLive(tx, key, row.movementId!, updatedAt)
     await reviewReadings(tx, key, row.variantId, updatedAt)
   },

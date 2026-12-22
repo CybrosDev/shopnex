@@ -8,7 +8,7 @@ import { adjust, resolveOverwrite } from '../src/adjustments'
 import { buildApp } from '../src/app'
 import { parseCsv } from '../src/csv'
 import { type ShopKey, withShop } from '../src/db'
-import { GIVE_UP_MS, SETTLE_MS, checkDrift } from '../src/drift'
+import { GIVE_UP_MS, SETTLE_MS, checkDrift, openDrifts } from '../src/drift'
 import { processInbox, receive as receiveEvent } from '../src/inbox'
 import { balance } from '../src/ledger'
 import { pushDue } from '../src/outbox'
@@ -202,6 +202,32 @@ test('an untracked variant needs to be in startTracking', async () => {
   assert.deepEqual([row!.tracked, row!.liveQuantity], [true, 30])
   assert.deepEqual(await s.layers(), [[30, 15_000]])
 })
+
+for (const news of ['answer', 'webhook', 'answer, with stock that was counted meanwhile'] as const)
+  test(`an order from before the start of counting explains no loss after it: ${news} first`, async () => {
+    const s = await ready({ stock: null })
+    s.sell([V, 2])
+    await s.deliver()
+    s.pass(10 * 24 * 3_600_000)
+    const before = news.includes('meanwhile') ? 10 : 0
+    // Its event comes after the answer to the receipt
+    if (before) s.edit(V, before)
+    if (news === 'webhook') s.hooks.failNext('after')
+    await s.receive(30, { startTracking: [V] })
+    await s.deliver()
+    await s.send()
+    assert.deepEqual([s.stockOf(V), await s.ledger()], [before + 30, before + 30])
+    s.pass(5 * 24 * 3_600_000)
+    s.setStock(V, before + 28)
+    await s.check()
+    s.pass(SETTLE_MS)
+    await s.check()
+    assert.equal((await s.entries('sale')).length, 0)
+    assert.deepEqual(
+      (await openDrifts(database.db, s.key)).map((d) => d.difference),
+      [-2],
+    )
+  })
 
 test('the store is down: the receipt is saved, and pushed later exactly once', async () => {
   const s = await ready({ more: [{ variantId: W, quantity: 5 }] })
