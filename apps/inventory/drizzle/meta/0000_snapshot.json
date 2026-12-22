@@ -1,5 +1,5 @@
 {
-  "id": "cb0ad655-e273-4e78-a9d0-4b31f8e89ee2",
+  "id": "de506288-ba99-4a10-a2a4-14daa2451a9b",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -56,11 +56,7 @@
       "compositePrimaryKeys": {
         "drifts_instance_shop_id_variant_id_pk": {
           "name": "drifts_instance_shop_id_variant_id_pk",
-          "columns": [
-            "instance",
-            "shop_id",
-            "variant_id"
-          ]
+          "columns": ["instance", "shop_id", "variant_id"]
         }
       },
       "uniqueConstraints": {},
@@ -164,11 +160,7 @@
       "compositePrimaryKeys": {
         "inbox_instance_shop_id_webhook_id_pk": {
           "name": "inbox_instance_shop_id_webhook_id_pk",
-          "columns": [
-            "instance",
-            "shop_id",
-            "webhook_id"
-          ]
+          "columns": ["instance", "shop_id", "webhook_id"]
         }
       },
       "uniqueConstraints": {},
@@ -459,11 +451,7 @@
         "movements_source_key": {
           "name": "movements_source_key",
           "nullsNotDistinct": false,
-          "columns": [
-            "instance",
-            "shop_id",
-            "source"
-          ]
+          "columns": ["instance", "shop_id", "source"]
         }
       },
       "policies": {},
@@ -594,11 +582,7 @@
       "compositePrimaryKeys": {
         "order_lines_instance_shop_id_line_id_pk": {
           "name": "order_lines_instance_shop_id_line_id_pk",
-          "columns": [
-            "instance",
-            "shop_id",
-            "line_id"
-          ]
+          "columns": ["instance", "shop_id", "line_id"]
         }
       },
       "uniqueConstraints": {},
@@ -715,6 +699,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::text[]"
+        },
+        "state_at": {
+          "name": "state_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -722,11 +712,7 @@
       "compositePrimaryKeys": {
         "orders_instance_shop_id_order_id_pk": {
           "name": "orders_instance_shop_id_order_id_pk",
-          "columns": [
-            "instance",
-            "shop_id",
-            "order_id"
-          ]
+          "columns": ["instance", "shop_id", "order_id"]
         }
       },
       "uniqueConstraints": {},
@@ -934,10 +920,7 @@
       "compositePrimaryKeys": {
         "shops_instance_shop_id_pk": {
           "name": "shops_instance_shop_id_pk",
-          "columns": [
-            "instance",
-            "shop_id"
-          ]
+          "columns": ["instance", "shop_id"]
         }
       },
       "uniqueConstraints": {},
@@ -979,11 +962,7 @@
       "compositePrimaryKeys": {
         "users_instance_shop_id_user_id_pk": {
           "name": "users_instance_shop_id_user_id_pk",
-          "columns": [
-            "instance",
-            "shop_id",
-            "user_id"
-          ]
+          "columns": ["instance", "shop_id", "user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1055,6 +1034,12 @@
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "state_at": {
+          "name": "state_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -1062,11 +1047,7 @@
       "compositePrimaryKeys": {
         "variants_instance_shop_id_variant_id_pk": {
           "name": "variants_instance_shop_id_variant_id_pk",
-          "columns": [
-            "instance",
-            "shop_id",
-            "variant_id"
-          ]
+          "columns": ["instance", "shop_id", "variant_id"]
         }
       },
       "uniqueConstraints": {},

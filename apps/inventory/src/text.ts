@@ -19,6 +19,9 @@ export const text = {
     subtitle: 'Every product and variant, with its history',
     empty: 'No products yet.',
   },
+  notes: {
+    stoppedTracking: 'Stopped tracking',
+  },
   settings: {
     subtitle: 'How this app works for your shop',
     empty: 'Nothing to set yet.',

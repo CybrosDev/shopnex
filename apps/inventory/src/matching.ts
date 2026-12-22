@@ -1,0 +1,35 @@
+// Pairs the store's stock events with the orders behind them. The store sends the two separately and names neither in the
+// other, so variant, quantity and time are all there is to go by.
+export type Timed = { id: string; variantId: string; quantity: number; at: Date }
+
+/** Closest pairs first, each side used once. Equal distances go to the earlier candidate, then the lower id */
+export function matchNearest(
+  events: Timed[],
+  candidates: Timed[],
+  windowMs = 10_000,
+): { eventId: string; candidateId: string }[] {
+  const pairs = events
+    .flatMap((event) =>
+      candidates
+        .filter((c) => c.variantId === event.variantId && c.quantity === event.quantity)
+        .map((candidate) => ({ event, candidate, distance: Math.abs(+event.at - +candidate.at) })),
+    )
+    .filter((p) => p.distance <= windowMs)
+    .sort(
+      (a, b) =>
+        a.distance - b.distance ||
+        +a.candidate.at - +b.candidate.at ||
+        compare(a.candidate.id, b.candidate.id) ||
+        compare(a.event.id, b.event.id),
+    )
+  const usedEvents = new Set<string>()
+  const usedCandidates = new Set<string>()
+  return pairs.flatMap(({ event, candidate }) => {
+    if (usedEvents.has(event.id) || usedCandidates.has(candidate.id)) return []
+    usedEvents.add(event.id)
+    usedCandidates.add(candidate.id)
+    return [{ eventId: event.id, candidateId: candidate.id }]
+  })
+}
+
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)

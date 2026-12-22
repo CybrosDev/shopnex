@@ -95,6 +95,8 @@ export const variants = inventory.table(
     tracked: boolean().notNull().default(false),
     liveQuantity: integer('live_quantity'),
     removedAt: at('removed_at'),
+    // The store's time of the newest state applied: an older event, arriving late, must not undo it
+    stateAt: at('state_at'),
   },
   (t) => [primaryKey({ columns: [t.instance, t.shopId, t.variantId] })],
 )
@@ -165,6 +167,8 @@ export const orders = inventory.table(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    // As on `variants`
+    stateAt: at('state_at'),
   },
   (t) => [primaryKey({ columns: [t.instance, t.shopId, t.orderId] })],
 )

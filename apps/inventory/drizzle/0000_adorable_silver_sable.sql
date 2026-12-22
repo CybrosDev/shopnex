@@ -96,6 +96,7 @@ CREATE TABLE "app_inventory"."orders" (
 	"tax_lines" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"refunded_minor" bigint DEFAULT 0 NOT NULL,
 	"refund_ids" text[] DEFAULT '{}'::text[] NOT NULL,
+	"state_at" timestamp (3) with time zone,
 	CONSTRAINT "orders_instance_shop_id_order_id_pk" PRIMARY KEY("instance","shop_id","order_id")
 );
 --> statement-breakpoint
@@ -149,6 +150,7 @@ CREATE TABLE "app_inventory"."variants" (
 	"tracked" boolean DEFAULT false NOT NULL,
 	"live_quantity" integer,
 	"removed_at" timestamp (3) with time zone,
+	"state_at" timestamp (3) with time zone,
 	CONSTRAINT "variants_instance_shop_id_variant_id_pk" PRIMARY KEY("instance","shop_id","variant_id")
 );
 --> statement-breakpoint
