@@ -4,7 +4,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { ShopKey } from '../src/db'
 import { withShop } from '../src/db'
 import { processInbox, receive } from '../src/inbox'
-import { balance } from '../src/ledger'
+import { balance, history } from '../src/ledger'
 import { movements, shops, variants } from '../src/schema'
 import { TOPICS, ensureWebhook, readProducts, setUp } from '../src/sync'
 import { testDatabase } from './db'
@@ -290,6 +290,33 @@ test('reinstall records the difference as unexplained with "While uninstalled"',
   fake.clock.at = t(200)
   await setUp(database.db, fake.shop, APP)
   assert.deepEqual([await bal('v1'), await bal('started'), await bal('v2')], [2, 1, 10])
+})
+
+test('a change made while uninstalled counts, also when a sale after it hides the difference', async () => {
+  const fake = storeAt(0, { products: [goods('p1', { v1: 10, v2: 10 })] })
+  await setUp(database.db, fake.shop, APP)
+  uninstall(fake)
+  setStock(fake, 'v1', 11)
+  setStock(fake, 'v2', 7)
+  fake.clock.at = t(100)
+  // Subscribed at 100, sold at 103, read at 105: the number is what the ledger has
+  onPage(fake, () => {
+    setStock(fake, 'v1', 10)
+    fake.clock.at = t(105)
+  })
+  await setUp(database.db, fake.shop, APP)
+  const seen = async (variantId: string) =>
+    (await history(database.db, key, variantId, { limit: 10 })).map((m) => [m.type, m.quantity, m.note])
+  assert.deepEqual(await seen('v1'), [['opening', 10, null]])
+  assert.deepEqual(await seen('v2'), [
+    ['unexplained', -3, 'While uninstalled'],
+    ['opening', 10, null],
+  ])
+
+  await receive(database.db, key, stockEvent('v1', t(103), 10, -1))
+  assert.equal(await processInbox(database.db), 1)
+  assert.equal(await bal('v1'), 10)
+  assert.equal(await bal('v1'), fake.stockOf('v1'))
 })
 
 test('a variant deleted while uninstalled is closed, for this shop only', async () => {

@@ -6,7 +6,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { ShopContext } from '@shopnex/app'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { type StoreProduct, applyRemovedVariant, stopTracking } from './events'
-import { balanceAt, postReading } from './ledger'
+import { postReading } from './ledger'
 import { shops, variants } from './schema'
 import { text } from './text'
 
@@ -167,15 +167,15 @@ async function saveProducts(
       const reading = { variantId: v.id, readAt, source: row ? `sync:${run.id}:${v.id}` : `opening:${v.id}` }
       if (!row?.tracked) {
         if (quantity !== null) await postReading(tx, key, { ...reading, liveQuantity: quantity, type: 'opening' })
-      } else if ((await balanceAt(tx, key, v.id, readAt)) !== (quantity ?? 0)) {
-        if (quantity === null) await stopTracking(tx, key, v.id, readAt, reading.source)
-        else
-          await postReading(tx, key, {
-            ...reading,
-            liveQuantity: quantity,
-            type: 'unexplained',
-            note: text.notes.whileUninstalled,
-          })
       }
+      // Also when the number is what we have: a sale still in the inbox may have hidden a change that we never heard of
+      else if (quantity === null) await stopTracking(tx, key, v.id, readAt, reading.source)
+      else
+        await postReading(tx, key, {
+          ...reading,
+          liveQuantity: quantity,
+          type: 'unexplained',
+          note: text.notes.whileUninstalled,
+        })
     }
 }
