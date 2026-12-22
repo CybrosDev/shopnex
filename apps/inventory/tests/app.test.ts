@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the store's answers are loosely typed JSON */
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { and, eq } from 'drizzle-orm'
@@ -5,9 +6,10 @@ import type { ShopnexApp } from '@shopnex/app'
 import { Hono } from 'hono'
 import { buildApp } from '../src/app'
 import { withShop } from '../src/db'
+import { text } from '../src/text'
 import { locations, shops } from '../src/schema'
 import { testDatabase } from './db'
-import { fakeShop, product } from './fake-shop'
+import { fakeShop, order, product } from './fake-shop'
 
 let database: Awaited<ReturnType<typeof testDatabase>>
 before(async () => void (database = await testDatabase()))
@@ -18,9 +20,15 @@ const key = { instance: 'https://shop.example.com', shopId: 'default' }
 
 describe('pages', () => {
   const { shop } = fakeShop()
+  let seen: unknown
   const shopnex = {
     routes: new Hono(),
-    authenticate: async () => ({ ...shop, shop: { id: 'default', name: 'Fake shop', currency: 'USD' }, userId: 'u1' }),
+    // The real one sets frame-ancestors on the context it is given
+    authenticate: async (c: { header?: (name: string, value: string) => void }) => {
+      seen = c
+      c.header?.('Content-Security-Policy', 'frame-ancestors https://shop.example.com')
+      return { ...shop, shop: { id: 'default', name: 'Fake shop', currency: 'USD' }, userId: 'u1' }
+    },
   } as unknown as ShopnexApp
   const app = () => buildApp({ shopnex, db: database.db, appUrl: 'https://inventory.example.com' })
 
@@ -31,6 +39,18 @@ describe('pages', () => {
     assert.match(html, /Inventory/)
     assert.match(html, /Overview/)
     assert.match(html, /Stock/)
+  })
+
+  test('authenticate gets the request context, so only the shop frames the page', async () => {
+    const response = await app().request('/')
+    assert.ok(seen && typeof seen === 'object' && 'req' in seen)
+    assert.equal(response.headers.get('content-security-policy'), 'frame-ancestors https://shop.example.com')
+  })
+
+  test('the text nav.js shows comes from the page', async () => {
+    const html = await (await app().request('/')).text()
+    assert.match(html, new RegExp(`data-download-failed="${text.nav.downloadFailed}"`))
+    assert.match(html, new RegExp(`data-move-failed="${text.nav.moveFailed}"`))
   })
 
   test('nav.js is JavaScript', async () => {
@@ -65,7 +85,77 @@ describe('withShop', () => {
   })
 })
 
+describe('reset', () => {
+  test('empties the tables and the database still works', async () => {
+    await withShop(database.db, key, async () => {})
+    await database.reset()
+    assert.equal((await database.db.select().from(shops)).length, 0)
+    assert.equal((await database.db.select().from(locations)).length, 0)
+    await withShop(database.db, key, async () => {})
+    assert.equal((await database.db.select().from(locations)).length, 1)
+  })
+})
+
 describe('fakeShop', () => {
+  const get = (fake: ReturnType<typeof fakeShop>, path: string) => fake.shop.admin.fetch(path)
+  const adjustWith = (fake: ReturnType<typeof fakeShop>, id: string, body: object) =>
+    fake.shop.admin.fetch(`/variants/${id}/adjust-stock`, { method: 'POST', body: JSON.stringify(body) })
+
+  test('lists answer 20 by default, refuse a limit outside 1 to 100', async () => {
+    const fake = fakeShop({ products: Array.from({ length: 30 }, () => product()) })
+    assert.equal(((await (await get(fake, '/products')).json()) as any).items.length, 20)
+    assert.equal(((await (await get(fake, '/products?limit=100')).json()) as any).items.length, 30)
+    for (const limit of ['0', '101', '-1', 'x']) assert.equal((await get(fake, `/products?limit=${limit}`)).status, 400)
+  })
+
+  test('products and orders come newest first; the order list has no lines or customer', async () => {
+    const fake = fakeShop({
+      products: [
+        product({ title: 'old', createdAt: '2026-01-01T00:00:00.000Z' }),
+        product({ title: 'new', createdAt: '2026-02-01T00:00:00.000Z' }),
+      ],
+      orders: [
+        order({ createdAt: '2026-01-01T00:00:00.000Z' }),
+        order({ createdAt: '2026-03-01T00:00:00.000Z', items: [{}] }),
+      ],
+    })
+    const products = (await (await get(fake, '/products')).json()) as any
+    assert.deepEqual(
+      products.items.map((p: any) => p.title),
+      ['new', 'old'],
+    )
+    const orders = (await (await get(fake, '/orders')).json()) as any
+    assert.equal(orders.items[0].createdAt, '2026-03-01T00:00:00.000Z')
+    for (const key of ['items', 'shippingLines', 'transactions', 'fulfillments', 'customer'])
+      assert.ok(!(key in orders.items[0]), key)
+    assert.equal(orders.items[0].customerName, null)
+    const detail = await fake.shop.admin.api.get('/orders/{id}', { params: { path: { id: fake.orders[1]!.id } } })
+    assert.equal(detail.items.length, 1)
+  })
+
+  test('typed calls return copies, not the store itself', async () => {
+    const fake = fakeShop({ products: [product()] })
+    const { items } = await fake.shop.admin.api.get('/products')
+    items[0]!.title = 'changed'
+    assert.equal(fake.products[0]!.title, 'Product')
+  })
+
+  test('adjust-stock refuses what the real route refuses', async () => {
+    const fake = fakeShop({ products: [product()] })
+    const id = fake.products[0]!.variants[0].id
+    const ok = { adjustmentId: crypto.randomUUID(), delta: 1 }
+    assert.equal((await adjustWith(fake, id, ok)).status, 200)
+    for (const body of [
+      { ...ok, adjustmentId: 'nope' },
+      { ...ok, delta: 0 },
+      { ...ok, delta: 1.5 },
+      { ...ok, delta: 1_000_001 },
+      { ...ok, delta: -1_000_001 },
+    ])
+      assert.equal((await adjustWith(fake, id, { ...body })).status, 400, JSON.stringify(body))
+    assert.equal((await adjustWith(fake, 'not-a-uuid', { ...ok, adjustmentId: crypto.randomUUID() })).status, 400)
+  })
+
   test('adjusts stock with the rules of the store, and repeats safely', async () => {
     const fake = fakeShop({ products: [product({ variants: [{ inventoryQuantity: 5 }] })] })
     const id = fake.products[0]!.variants[0].id

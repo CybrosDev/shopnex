@@ -13,7 +13,7 @@ export async function testDatabase() {
     reset: async () =>
       void (await database.db.execute(sql`
         do $$ declare t text; begin
-          for t in select tablename from pg_tables where schemaname = '${sql.raw(SCHEMA)}' and tablename not like '\_\_%' loop
+          for t in select tablename from pg_tables where schemaname = '${sql.raw(SCHEMA)}' and left(tablename, 2) <> '__' loop
             execute format('truncate table %I.%I restart identity cascade', '${sql.raw(SCHEMA)}', t);
           end loop;
         end $$`)),

@@ -1,4 +1,5 @@
-// An in-memory store for the app's tests: products (100 a page), orders, channels, webhooks and adjust-stock with the rules
+/* eslint-disable @typescript-eslint/no-explicit-any -- the store's answers are loosely typed JSON */
+// An in-memory store for the app's tests: products (20 a page by default, 100 at most), orders, channels, webhooks and adjust-stock with the rules
 // of the real route (modules/api/src/getstore/adjust-stock.ts). Typed calls (`shop.admin.api`) throw a ShopnexError
 // on an error answer, as the real client does; `shop.admin.fetch` gives the Response. Shapes follow
 // modules/orders/src/orders.contract.ts and modules/catalog/src/catalog.contract.ts.
@@ -10,7 +11,10 @@ type Answer = { status: number; body: unknown }
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
 const REMEMBERED = 500
-const PAGE = 100
+const PAGE = 20
+const MAX_PAGE = 100
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_DELTA = 1_000_000
 
 export const variant = (v: Row = {}): Row => ({
   id: randomUUID(),
@@ -71,7 +75,10 @@ export const order = (o: Row = {}): Row => ({
     discountCents: 0,
     ...i,
   })),
+  shippingLines: [],
   transactions: [],
+  fulfillments: [],
+  customer: null,
 })
 
 export type FakeShopOptions = {
@@ -116,7 +123,9 @@ export function fakeShop(opts: FakeShopOptions = {}) {
 
   function adjust(variantId: string, body: Row): Answer {
     const bad = (message: string): Answer => ({ status: 400, body: { code: 'BAD_REQUEST', status: 400, message } })
-    if (!Number.isInteger(body.delta) || body.delta === 0) return bad('delta cannot be 0')
+    if (!UUID.test(variantId) || !UUID.test(body.adjustmentId)) return bad('Invalid id')
+    if (!Number.isInteger(body.delta) || body.delta === 0 || Math.abs(body.delta) > MAX_DELTA)
+      return bad('Invalid delta')
     const done = remembered.find((d) => d.id === body.adjustmentId)
     if (done) return { status: 200, body: { inventoryQuantity: done.q, applied: false, updatedAt: done.at } }
     const v = products.flatMap((p) => p.variants).find((v: Row) => v.id === variantId)
@@ -135,11 +144,20 @@ export function fakeShop(opts: FakeShopOptions = {}) {
     return { status: 200, body: { inventoryQuantity: v.inventoryQuantity, applied: true, updatedAt: at } }
   }
 
-  const page = (rows: Row[], query: URLSearchParams) => {
-    const limit = Math.min(Number(query.get('limit')) || PAGE, PAGE)
-    const offset = Number(query.get('offset')) || 0
-    return { status: 200, body: { items: rows.slice(offset, offset + limit), total: rows.length } }
+  // Lists are newest first, like the store's
+  const page = (rows: Row[], query: URLSearchParams, map: (row: Row) => Row = (row) => row): Answer => {
+    const limit = query.has('limit') ? Number(query.get('limit')) : PAGE
+    const offset = query.has('offset') ? Number(query.get('offset')) : 0
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE || !Number.isInteger(offset) || offset < 0)
+      return { status: 400, body: { code: 'BAD_REQUEST', status: 400, message: 'Invalid limit or offset' } }
+    const sorted = [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+    return { status: 200, body: { items: sorted.slice(offset, offset + limit).map(map), total: rows.length } }
   }
+  // What the order list leaves out of the detail
+  const listed = ({ items: _i, shippingLines: _s, transactions: _t, fulfillments: _f, customer: _c, ...row }: Row) => ({
+    ...row,
+    customerName: null,
+  })
 
   function route(method: string, url: URL, body: Row): Answer {
     const path = url.pathname
@@ -148,7 +166,7 @@ export function fakeShop(opts: FakeShopOptions = {}) {
     if (method === 'GET' && path === '/shop')
       return { status: 200, body: { id: shopId, name: 'Fake shop', currency: opts.currency ?? 'USD', language: 'en' } }
     if (method === 'GET' && path === '/products') return page(products, url.searchParams)
-    if (method === 'GET' && path === '/orders') return page(orders, url.searchParams)
+    if (method === 'GET' && path === '/orders') return page(orders, url.searchParams, listed)
     if (method === 'GET' && resource === 'orders' && id && !action)
       return orders.find((o) => o.id === id) ? { status: 200, body: orders.find((o) => o.id === id) } : found('Order')
     if (method === 'GET' && path === '/channels') return { status: 200, body: channels }
@@ -192,7 +210,7 @@ export function fakeShop(opts: FakeShopOptions = {}) {
       const e = body as Row
       throw new ShopnexError(status, `${method.toUpperCase()} ${path}: ${status} ${e.message}`, e.data?.code)
     }
-    return body
+    return structuredClone(body)
   }
 
   const api = Object.fromEntries(

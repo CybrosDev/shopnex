@@ -19,6 +19,7 @@ CREATE TABLE "app_inventory"."inbox" (
 	"received_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	"processed_at" timestamp (3) with time zone,
 	"attempts" integer DEFAULT 0 NOT NULL,
+	"next_attempt_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	"error" text,
 	CONSTRAINT "inbox_instance_shop_id_webhook_id_pk" PRIMARY KEY("instance","shop_id","webhook_id")
 );
@@ -151,7 +152,7 @@ CREATE TABLE "app_inventory"."variants" (
 	CONSTRAINT "variants_instance_shop_id_variant_id_pk" PRIMARY KEY("instance","shop_id","variant_id")
 );
 --> statement-breakpoint
-CREATE INDEX "inbox_unprocessed_idx" ON "app_inventory"."inbox" USING btree ("event_at") WHERE "app_inventory"."inbox"."processed_at" is null;--> statement-breakpoint
+CREATE INDEX "inbox_unprocessed_idx" ON "app_inventory"."inbox" USING btree ("received_at") WHERE "app_inventory"."inbox"."processed_at" is null;--> statement-breakpoint
 CREATE UNIQUE INDEX "locations_default_key" ON "app_inventory"."locations" USING btree ("instance","shop_id") WHERE "app_inventory"."locations"."is_default";--> statement-breakpoint
 CREATE INDEX "movements_variant_idx" ON "app_inventory"."movements" USING btree ("instance","shop_id","variant_id","seq");--> statement-breakpoint
 CREATE INDEX "movements_order_idx" ON "app_inventory"."movements" USING btree ("instance","shop_id","order_id");--> statement-breakpoint

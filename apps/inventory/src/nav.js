@@ -1,28 +1,49 @@
 // Embedded pages are loaded with a session token that expires in 60 seconds, so every move to another page asks the
-// admin (window.shopnex, from /shopnex/app.js) for a fresh one.
+// admin (window.shopnex, from /shopnex/app.js) for a fresh one. The page's own address keeps `instance`, `shop_id` and
+// `embedded`, which the app bridge needs to start. The texts come from the page (data attributes on [data-nav-texts]).
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+const KEEP = ['instance', 'shop_id', 'embedded']
+
+const fail = (key) =>
+  window.shopnex
+    ?.toast?.(document.querySelector('[data-nav-texts]')?.dataset[key] ?? '', { isError: true })
+    ?.catch?.(() => {})
 
 async function open(href) {
   const url = new URL(href, location.href)
-  url.searchParams.set('session_token', await window.shopnex.getSessionToken())
+  const here = new URLSearchParams(location.search)
+  for (const name of KEEP) if (here.has(name)) url.searchParams.set(name, here.get(name))
+  try {
+    url.searchParams.set('session_token', await window.shopnex.getSessionToken())
+  } catch {
+    return fail('moveFailed')
+  }
   url.searchParams.set('tz', tz)
-  location.assign(url)
+  // replace, not assign: Back would otherwise return to an address whose token has expired
+  location.replace(url)
+}
+
+async function download(href) {
+  try {
+    const response = await window.shopnex.authenticatedFetch(href)
+    if (!response.ok) throw new Error(String(response.status))
+    const name = /filename="?([^";]+)"?/.exec(response.headers.get('content-disposition') ?? '')?.[1] ?? 'download'
+    const saved = Object.assign(document.createElement('a'), {
+      href: URL.createObjectURL(await response.blob()),
+      download: name,
+    })
+    saved.click()
+    setTimeout(() => URL.revokeObjectURL(saved.href), 10_000)
+  } catch {
+    fail('downloadFailed')
+  }
 }
 
 document.addEventListener('click', async (event) => {
   const link = event.target instanceof Element && event.target.closest('a[data-nav], a[data-download]')
   if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey) return
   event.preventDefault()
-  if (!link.hasAttribute('data-download')) return open(link.href)
-  const response = await window.shopnex.authenticatedFetch(link.href)
-  if (!response.ok) return window.shopnex.toast?.(`Download failed (${response.status})`, { isError: true })
-  const name = /filename="?([^";]+)"?/.exec(response.headers.get('content-disposition') ?? '')?.[1] ?? 'download'
-  const saved = Object.assign(document.createElement('a'), {
-    href: URL.createObjectURL(await response.blob()),
-    download: name,
-  })
-  saved.click()
-  URL.revokeObjectURL(saved.href)
+  return link.hasAttribute('data-download') ? download(link.href) : open(link.href)
 })
 
 document.addEventListener('submit', (event) => {
@@ -31,5 +52,5 @@ document.addEventListener('submit', (event) => {
   event.preventDefault()
   const url = new URL(form.action, location.href)
   for (const [key, value] of new FormData(form)) if (typeof value === 'string') url.searchParams.set(key, value)
-  open(url)
+  return open(url)
 })

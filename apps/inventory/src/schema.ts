@@ -202,12 +202,13 @@ export const inbox = inventory.table(
     receivedAt: at('received_at').notNull().defaultNow(),
     processedAt: at('processed_at'),
     attempts: integer().notNull().default(0),
+    nextAttemptAt: at('next_attempt_at').notNull().defaultNow(),
     error: text(),
   },
   (t) => [
     primaryKey({ columns: [t.instance, t.shopId, t.webhookId] }),
     index('inbox_unprocessed_idx')
-      .on(t.eventAt)
+      .on(t.receivedAt)
       .where(sql`${t.processedAt} is null`),
   ],
 )

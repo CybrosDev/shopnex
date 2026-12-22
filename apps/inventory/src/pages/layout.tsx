@@ -28,6 +28,12 @@ export function Layout({ tab, title, children }: PropsWithChildren<{ tab: Tab; t
         ))}
       </nav>
       {children}
+      <span
+        hidden
+        data-nav-texts
+        data-download-failed={text.nav.downloadFailed}
+        data-move-failed={text.nav.moveFailed}
+      />
       {raw('<script type="module" src="/nav.js"></script>')}
     </Page>
   )

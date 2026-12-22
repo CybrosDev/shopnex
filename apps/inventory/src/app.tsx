@@ -26,7 +26,7 @@ export function buildApp(deps: { shopnex: ShopnexApp; db: Db; appUrl: string }) 
   // ponytail: placeholder bodies, the screens of the following tasks replace them
   const page = (path: string, tab: Tab) =>
     app.get(path, async (c) => {
-      await shopnex.authenticate(c.req.raw)
+      await shopnex.authenticate(c)
       return c.html(
         <Layout tab={tab} title={text.title}>
           <Card>
@@ -42,7 +42,7 @@ export function buildApp(deps: { shopnex: ShopnexApp; db: Db; appUrl: string }) 
   app.onError((error, c) => {
     if (error instanceof HTTPException) return error.getResponse()
     log.error('%s %s failed: %s', c.req.method, c.req.path, error)
-    return c.text('Something went wrong', 500)
+    return c.text(text.error, 500)
   })
 
   return app

@@ -1,6 +1,11 @@
 // Every word the app shows, English only. One file, so Urdu and right-to-left can follow.
 export const text = {
   title: 'Inventory',
+  error: 'Something went wrong',
+  nav: {
+    downloadFailed: 'Download failed',
+    moveFailed: 'Could not open the page. Reload and try again.',
+  },
   tabs: {
     overview: 'Overview',
     stock: 'Stock',
