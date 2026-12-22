@@ -44,3 +44,8 @@ test('a candidate before its event matches only when its time is not that of an 
   assert.deepEqual(pairs([at('s', 10)], [{ ...at('o', 10), followsEvent: true }]), ['s-o'])
   assert.deepEqual(pairs([at('s', 10)], [at('o', 9)]), ['s-o'])
 })
+
+test('the time of an order event goes before a closer time that is not', () => {
+  const orders = [{ ...at('oA', 20), followsEvent: true }, at('oB', -9)]
+  assert.deepEqual(pairs([at('sA', 0), at('sB', 22)], orders), ['sA-oA', 'sB-oB'])
+})

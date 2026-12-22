@@ -140,6 +140,74 @@ test('sales in a burst end at their own order, in any order of arrival', async (
   }
 })
 
+test('sales in a burst keep their own order when the created event is lost, or later than the paid one', async () => {
+  const about = (topic: string, id: string, at: number, placed: number) =>
+    event(topic, t(at), orderOf(id, t(placed), [{ id: `line ${id}`, quantity: 1 }]))
+  const saleA = stock('order', t(10), 9, -1)
+  const saleB = stock('order', t(10.022), 8, -1)
+  const lost = [
+    saleA,
+    about('order.created', 'oA', 10.02, 9.99),
+    about('order.paid', 'oA', 10.021, 9.99),
+    saleB,
+    about('order.paid', 'oB', 10.041, 9.991),
+  ]
+  const wrong: string[] = []
+  const [, createdA, paidA, , paidB] = lost
+  const createdB = about('order.created', 'oB', 10.04, 9.991)
+  // Of the 720 with all six events, those in which both sales can first be linked by the time their order was placed
+  const late = permutations([...lost, createdB]).filter(
+    (a) => Math.max(a.indexOf(paidA!), a.indexOf(paidB!)) < Math.min(a.indexOf(createdA!), a.indexOf(createdB)),
+  )
+  for (const [events, arrivals] of [
+    [lost, permutations(lost)],
+    [[...lost, createdB], late],
+  ] as const)
+    for (const arrival of arrivals) {
+      await database.reset()
+      await open(10)
+      await send(...arrival)
+      const sales = (await all()).filter((m) => m.type === 'sale').map((m) => m.orderId)
+      if (sales.join() !== 'oA,oB') wrong.push(`${arrival.map((e) => events.indexOf(e)).join(' ')}: ${sales.join()}`)
+    }
+  assert.deepEqual(wrong.slice(0, 5), [], `${wrong.length} arrival orders`)
+})
+
+test('an order of two variants links the sale of each', async () => {
+  await send(listing(t(0), { v1: 10, v2: 10 }, 'product.created'))
+  const lines = [
+    { id: 'l1', quantity: 1 },
+    { id: 'l2', quantity: 1, variantId: 'v2' },
+  ]
+  await send(
+    stock('order', t(10), 9, -1),
+    stock('order', t(10.001), 9, -1, { variantId: 'v2' }),
+    event('order.created', t(10.02), orderOf('o1', t(9.9), lines)),
+  )
+  const sales = (await all()).filter((m) => m.type === 'sale')
+  assert.deepEqual(
+    sales.map((m) => [m.variantId, m.orderId]),
+    [
+      ['v1', 'o1'],
+      ['v2', 'o1'],
+    ],
+  )
+})
+
+test('a sale keeps an order that is out of reach of the unlinked sale near it', async () => {
+  await open(10)
+  await send(
+    stock('order', t(159), 8, -1),
+    event('order.created', t(161), orderOf('o1', t(158.9), [{ id: 'l1', quantity: 1 }])),
+    stock('order', t(100), 9, -1), // 59 s before the sale, 61 s before its order
+  )
+  const sales = (await all()).filter((m) => m.type === 'sale')
+  assert.deepEqual(
+    sales.map((m) => m.orderId),
+    [null, 'o1'],
+  )
+})
+
 test('cancellations with restock in a burst get their own lines, in any order of arrival', async () => {
   const cancelled = (id: string, line: string, at: number) =>
     event(
@@ -371,6 +439,25 @@ test('a correction is not a change that an edit can undo', async () => {
   assert.deepEqual(await review('store_edit'), [null, null])
 })
 
+test('an edit is not compared with stock from before an opening', async () => {
+  await open(10)
+  await send(stock('order', t(-5), 10, -1), stock('edit', t(20), 0, -10))
+  assert.deepEqual(await review('store_edit'), [null])
+
+  await database.reset()
+  await open(10)
+  await send(
+    stock('order', t(10), 8, -2),
+    stock('edit', t(20), null, null),
+    stock('edit', t(30), 5, null),
+    stock('edit', t(40), 10, 5),
+  )
+  assert.deepEqual(await review('store_edit'), [null, null])
+  // A change since the opening still counts
+  await send(stock('order', t(50), 7, -3), stock('edit', t(60), 10, 3))
+  assert.deepEqual(await review('store_edit'), [null, null, 'possible_overwrite'])
+})
+
 test('an edit back to what stock was before a change of over 24 hours ago is not flagged', async () => {
   for (const [age, expected] of [
     [DAY, 'possible_overwrite'],
@@ -518,6 +605,35 @@ test('a late event only links to a recovered sale', async () => {
   await send(stock('order', t(12), 6, -2))
   assert.equal(await bal(), 6)
   assert.equal((await all()).at(-1)!.orderId, null)
+})
+
+test('a recovered sale keeps its order when another sale is closer to it', async () => {
+  const created = orderOf('o1', t(9.99), [{ id: 'l1', quantity: 2 }])
+  await open(10)
+  await withShop(database.db, key, async (tx) => {
+    await saveOrder(tx, key, created as never, {})
+    await postEvent(tx, key, {
+      variantId: 'v1',
+      quantity: -2,
+      type: 'sale',
+      source: 'recovered:o1:v1',
+      liveAt: t(9.99),
+      orderId: 'o1',
+    })
+  })
+  await send(
+    stock('order', t(10), 8, -2), // its event
+    stock('order', t(10.01), 6, -2),
+    event('order.created', t(10.02), created),
+  )
+  const sales = (await all()).filter((m) => m.type === 'sale')
+  assert.deepEqual(
+    sales.map((m) => [m.source.split(':')[0], m.orderId]),
+    [
+      ['recovered', 'o1'],
+      ['event', null],
+    ],
+  )
 })
 
 test('our own adjustment is dated, not posted again', async () => {

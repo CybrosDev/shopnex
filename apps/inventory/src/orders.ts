@@ -38,6 +38,7 @@ const ofShop = (table: typeof orders | typeof orderLines | typeof movements, key
 /**
  * Adds the order or brings it up to date. `stateAt` is the store's time of this copy (by default when the order last
  * changed): a copy older than the one we have adds only its event times and a cancellation, which is never undone.
+ * Call `linkOrders` for its variants afterwards.
  */
 export async function saveOrder(
   tx: Tx,
@@ -55,6 +56,7 @@ export async function saveOrder(
     taxLines: order.taxLines.map((t) => ({ title: t.title, ratePercent: t.ratePercent, amountMinor: t.amountCents })),
     stateAt: at.stateAt ?? new Date(order.updatedAt),
   }
+  if (at.createdEventAt) await unlinkGuess(tx, key, order.id)
   await tx
     .insert(orders)
     .values({
@@ -101,6 +103,26 @@ export async function saveOrder(
       })),
     )
     .onConflictDoNothing()
+}
+
+/**
+ * Without its created event, an order's sales were linked by the time it was placed, which can be off by one order in a
+ * burst. Now that the event is here, free them, so that `linkOrders` matches them and their neighbours again.
+ */
+async function unlinkGuess(tx: Tx, key: ShopKey, orderId: string): Promise<void> {
+  const order = and(ofShop(orders, key), eq(orders.orderId, orderId), isNull(orders.createdEventAt))
+  if ((await tx.$count(orders, order)) === 0) return
+  await tx
+    .update(movements)
+    .set({ orderId: null })
+    .where(
+      and(
+        ofShop(movements, key),
+        eq(movements.orderId, orderId),
+        eq(movements.type, 'sale'),
+        not(like(movements.source, 'recovered:%')),
+      ),
+    )
 }
 
 // When the store took the stock of an order, or gave it back. Without the event, the order's own time is close enough

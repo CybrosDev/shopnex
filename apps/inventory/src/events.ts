@@ -279,7 +279,8 @@ export async function applyRemovedVariant(
 
 /**
  * Decides what staff should look at among a variant's readings since `from`: a removal with units left, and an edit that
- * put the stock back to what it was before a change of the 24 hours before it. Call it after each dated movement, as one
+ * put the stock back to what it was before a change of the 24 hours before it, but not from before an opening, when the
+ * ledger did not know the store's number. Call it after each dated movement, as one
  * that arrives late can change the answer for a later reading. What staff already settled stays as it is.
  */
 export async function reviewReadings(tx: Tx, key: ShopKey, variantId: string, from: Date): Promise<void> {
@@ -297,6 +298,9 @@ export async function reviewReadings(tx: Tx, key: ShopKey, variantId: string, fr
           select 1 from known m
           where not m.is_reading and m.type <> 'correction' and m.quantity <> 0
             and m.live_at < r.live_at and m.live_at >= r.live_at - interval '24 hours' and m.before = r.after
+            and not exists (
+              select 1 from known o where o.type = 'opening' and o.live_at between m.live_at and r.live_at
+            )
         ) then 'possible_overwrite'
       end as review
       from known r

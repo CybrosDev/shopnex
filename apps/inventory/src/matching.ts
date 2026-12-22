@@ -12,7 +12,10 @@ export type Timed = {
   followsEvent?: boolean
 }
 
-/** Closest pairs first, each side used once. Equal distances go to the earlier candidate, then the lower id */
+/**
+ * Closest pairs first, each side used once. The time of an order event is exact, so those candidates go before the
+ * others, however close these are. Equal distances go to the earlier candidate, then the lower id
+ */
 export function matchNearest(
   events: Timed[],
   candidates: Timed[],
@@ -28,6 +31,7 @@ export function matchNearest(
     .filter((p) => p.distance <= windowMs)
     .sort(
       (a, b) =>
+        Number(b.candidate.followsEvent ?? false) - Number(a.candidate.followsEvent ?? false) ||
         a.distance - b.distance ||
         +a.candidate.at - +b.candidate.at ||
         compare(a.candidate.id, b.candidate.id) ||
