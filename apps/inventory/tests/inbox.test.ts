@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, beforeEach, test } from 'node:test'
+import { type TestContext, after, before, beforeEach, test } from 'node:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { createShopnexApp } from '@shopnex/app'
 import { generateKeyPair, importPrivateKey, keyId, sign, toJwk } from '@shopnex/marketplace-sdk/keys'
@@ -200,8 +200,26 @@ test('a job runs one at a time, once more when asked during a run, and survives 
   assert.equal(runs, 3)
 })
 
-test('an invalid signature answers 401 and stores nothing', async (context) => {
-  // The store: its keys, and tokens for the app. The app's side is the real SDK
+test('events of a shop that is read again meanwhile wait, also those of a run that has started', async () => {
+  await state('ready')
+  await deliver(opening('a'), sale('b', 9))
+  // The shop is no longer ready when the run gets to the second event
+  let transactions = 0
+  const db: typeof database.db = Object.create(database.db)
+  db.transaction = async (...args) => {
+    if (++transactions === 2) await state('syncing')
+    return database.db.transaction(...args)
+  }
+  assert.equal(await processInbox(db), 1)
+  const waiting = await row('b')
+  assert.deepEqual([waiting.processedAt, waiting.attempts, waiting.error], [null, 0, null])
+  await state('ready')
+  assert.equal(await processInbox(database.db), 1)
+  assert.equal(await bal(), 9)
+})
+
+/** The app with the real SDK, and a store that gives it keys and tokens and signs webhooks */
+async function signedWebhooks(context: TestContext) {
   const [store, app] = [await generateKeyPair(), await generateKeyPair()]
   const jwk = await toJwk(store.publicKey)
   const server = createServer((request, response) => {
@@ -215,12 +233,12 @@ test('an invalid signature answers 401 and stores nothing', async (context) => {
     server.close()
   })
   const instance = `http://localhost:${(server.address() as AddressInfo).port}`
-  let runs = 0
+  const seen = { runs: 0 }
   const { request } = buildApp({
     shopnex: createShopnexApp({ clientId: 'app_test', appKey: app.privateKey }),
     db: database.db,
     appUrl: 'https://inventory.example.com',
-    onWebhook: () => void runs++,
+    onWebhook: () => void seen.runs++,
   })
   const post = async (id: string, type: string, tamper = false) => {
     const body = JSON.stringify({ type, timestamp: t(7).toISOString(), shopId: 'default', data: order() })
@@ -238,9 +256,14 @@ test('an invalid signature answers 401 and stores nothing', async (context) => {
       body: tamper ? body.replace('default', 'another') : body,
     })
   }
+  return { instance, seen, post }
+}
+
+test('an invalid signature answers 401 and stores nothing', async (context) => {
+  const { instance, seen, post } = await signedWebhooks(context)
   assert.equal((await post('w1', 'order.created', true)).status, 401)
   assert.equal((await rows()).length, 0)
-  assert.equal(runs, 0)
+  assert.equal(seen.runs, 0)
 
   assert.equal((await post('w1', 'order.created')).status, 204)
   assert.equal((await post('w1', 'order.created')).status, 204)
@@ -250,5 +273,28 @@ test('an invalid signature answers 401 and stores nothing', async (context) => {
     stored.map((r) => [r.instance, r.shopId, r.webhookId, r.type, r.eventAt.getTime()]),
     [[instance, 'default', 'w1', 'order.created', t(7).getTime()]],
   )
-  assert.ok(runs > 0)
+  assert.ok(seen.runs > 0)
+})
+
+test('a webhook is answered only once it is stored', async (context) => {
+  const { seen, post } = await signedWebhooks(context)
+  await post('w0', 'order.created')
+  // The embedded database has one connection: this keeps the webhook from being stored
+  let release = () => {}
+  let held = () => {}
+  const started = new Promise<void>((resolve) => void (held = resolve))
+  const holding = database.db.transaction(async () => {
+    held()
+    await new Promise<void>((resolve) => void (release = resolve))
+  })
+  await started
+  const answer = post('w1', 'order.created')
+  const first = await Promise.race([answer, new Promise((resolve) => setTimeout(resolve, 250, 'waiting'))])
+  const { runs } = seen
+  release()
+  await holding
+  assert.equal(first, 'waiting')
+  assert.equal(runs, 1)
+  assert.equal((await answer).status, 204)
+  assert.ok(await row('w1'))
 })

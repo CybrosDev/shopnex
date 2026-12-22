@@ -99,6 +99,7 @@ export function fakeShop(opts: FakeShopOptions = {}) {
   const products: Row[] = opts.products ?? []
   const orders: Row[] = opts.orders ?? []
   const channels: Row[] = opts.channels ?? []
+  // Rows with `staff: true` were made in the admin: the app neither sees nor changes them
   const webhooks: Row[] = []
   const remembered: { id: string; q: number; at: string }[] = []
   const calls: { method: string; path: string; body?: any }[] = []
@@ -170,7 +171,9 @@ export function fakeShop(opts: FakeShopOptions = {}) {
     if (method === 'GET' && resource === 'orders' && id && !action)
       return orders.find((o) => o.id === id) ? { status: 200, body: orders.find((o) => o.id === id) } : found('Order')
     if (method === 'GET' && path === '/channels') return { status: 200, body: channels }
-    if (method === 'GET' && path === '/webhooks') return { status: 200, body: webhooks }
+    // Newest first, like the store's
+    const own = webhooks.filter((w) => !w.staff).reverse()
+    if (method === 'GET' && path === '/webhooks') return { status: 200, body: own }
     if (method === 'POST' && path === '/webhooks') {
       const hook = {
         id: randomUUID(),
@@ -183,10 +186,18 @@ export function fakeShop(opts: FakeShopOptions = {}) {
       webhooks.push(hook)
       return { status: 200, body: hook }
     }
+    if (method === 'PATCH' && resource === 'webhooks' && id) {
+      const hook = own.find((w) => w.id === id)
+      if (!hook) return found('Webhook')
+      if (body.topics?.length === 0 || (body.url !== undefined && !/^https?:/.test(body.url)))
+        return { status: 400, body: { code: 'BAD_REQUEST', status: 400, message: 'Input validation failed' } }
+      const { url = hook.url, description = hook.description, topics = hook.topics, active = hook.active } = body
+      return { status: 200, body: Object.assign(hook, { url, description, topics, active }) }
+    }
     if (method === 'DELETE' && resource === 'webhooks' && id) {
-      const i = webhooks.findIndex((w) => w.id === id)
-      if (i < 0) return found('Webhook')
-      webhooks.splice(i, 1)
+      const hook = own.find((w) => w.id === id)
+      if (!hook) return found('Webhook')
+      webhooks.splice(webhooks.indexOf(hook), 1)
       return { status: 200, body: { ok: true } }
     }
     if (method === 'POST' && resource === 'variants' && action === 'adjust-stock') return adjust(id!, body)

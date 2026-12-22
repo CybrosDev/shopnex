@@ -1,5 +1,5 @@
 {
-  "id": "35e13ec8-5513-43dd-8900-8bb900ab5c36",
+  "id": "d71988f0-819d-48ce-84b6-4f589bb2b234",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -941,6 +941,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "sync_run_id": {
+          "name": "sync_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "can_adjust": {
           "name": "can_adjust",
           "type": "boolean",
@@ -1093,6 +1099,12 @@
         "state_at": {
           "name": "state_at",
           "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sync_run_id": {
+          "name": "sync_run_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         }

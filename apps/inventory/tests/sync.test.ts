@@ -351,24 +351,120 @@ test('newer news of a variant is not overwritten by the read', async () => {
   assert.equal(await bal('v1'), 8)
 })
 
-test('a subscription that lacks a topic, is off or has a double is replaced, and the products read again', async () => {
+test('a subscription that lacks a topic, is off or has a double is repaired in place, and the products read again', async () => {
   for (const spoil of [
-    (fake: Fake) => void fake.webhooks[0]!.topics.pop(),
+    (fake: Fake) => void (fake.webhooks[0]!.topics = fake.webhooks[0]!.topics.slice(1)),
     (fake: Fake) => void (fake.webhooks[0]!.active = false),
     // Each would deliver every event, with an id of its own: all sales would count twice
-    (fake: Fake) => void fake.webhooks.push({ ...fake.webhooks[0], id: crypto.randomUUID() }),
+    (fake: Fake) => void fake.webhooks.unshift({ ...fake.webhooks[0], id: 'older' }),
   ]) {
     await database.reset()
     const fake = storeAt(0, { products: [goods('p1', { v1: 10 })] })
     await setUp(database.db, fake.shop, APP)
+    const { id } = fake.webhooks[0]!
     spoil(fake)
     setStock(fake, 'v1', 6)
     fake.clock.at = t(100)
     await setUp(database.db, fake.shop, APP)
-    assert.equal(fake.webhooks.length, 1)
-    assert.deepEqual([fake.webhooks[0]!.active, fake.webhooks[0]!.topics.length], [true, 8])
+    // The same one: replacing it would delete the events that the store has yet to deliver
+    assert.deepEqual(
+      fake.webhooks.map((w) => [w.id, w.active, w.topics.length]),
+      [[id, true, 8]],
+    )
     assert.equal(await bal('v1'), 6)
+    assert.equal((await theShop())?.syncState, 'ready')
   }
+})
+
+test('a new address only moves the subscription: nothing was missed, so nothing is read again', async () => {
+  const fake = storeAt(0, { products: [goods('p1', { v1: 10 })] })
+  await setUp(database.db, fake.shop, APP)
+  const staff = { ...fake.webhooks[0], id: 'staff', staff: true }
+  fake.webhooks.push(staff)
+  const { id } = fake.webhooks[0]!
+  // A sale whose events the store is still trying to deliver
+  setStock(fake, 'v1', 9)
+  fake.clock.at = t(100)
+  onPage(fake, () => assert.fail('read the products'))
+  await setUp(database.db, fake.shop, 'https://new.example.com')
+  assert.deepEqual(
+    fake.webhooks.map((w) => [w.id, w.url]),
+    [
+      [id, 'https://new.example.com/shopnex/webhook'],
+      ['staff', `${APP}/shopnex/webhook`],
+    ],
+  )
+  assert.equal((await theShop())?.syncState, 'ready')
+  assert.deepEqual(await shown('v1'), [['opening', 10, null]])
+})
+
+test('a crash right after subscribing does not leave the shop ready with changes missed', async () => {
+  const fake = storeAt(0, { products: [goods('p1', { v1: 10 })] })
+  await setUp(database.db, fake.shop, APP)
+  uninstall(fake)
+  setStock(fake, 'v1', 7)
+  fake.clock.at = t(100)
+  const { api } = fake.shop.admin
+  const post = api.post
+  api.post = (async (...args: Parameters<typeof post>) => {
+    await post(...args)
+    throw new TypeError('fetch failed')
+  }) as typeof post
+  await assert.rejects(setUp(database.db, fake.shop, APP), /fetch failed/)
+  api.post = post
+  assert.equal(fake.webhooks.length, 1)
+  assert.equal((await theShop())?.syncState, 'syncing')
+  await setUp(database.db, fake.shop, APP)
+  assert.equal(await bal('v1'), 7)
+})
+
+test('a first install that is tried again shows only what happened', async () => {
+  // Between two seconds: the header, without the fraction, is earlier than the subscription
+  const fake = storeAt(0.5, { products: many(150) })
+  const restore = onPage(fake, (page) => (page === 2 ? fails() : undefined))
+  await assert.rejects(setUp(database.db, fake.shop, APP), /500/)
+  restore()
+  setStock(fake, 'v0', 9)
+  await receive(database.db, key, stockEvent('v0', t(3), 9, -1))
+  fake.clock.at = t(10)
+  await setUp(database.db, fake.shop, APP)
+  await processInbox(database.db)
+  assert.deepEqual(await shown('v0'), [
+    ['opening', 10, null],
+    ['sale', -1, null],
+  ])
+})
+
+test('a variant compared by a failed run and deleted before the next is closed', async () => {
+  const fake = storeAt(0, { products: many(150) })
+  await setUp(database.db, fake.shop, APP)
+  uninstall(fake)
+  setStock(fake, 'v0', 4)
+  fake.clock.at = t(100)
+  const restore = onPage(fake, (page) => (page === 2 ? fails() : undefined))
+  await assert.rejects(setUp(database.db, fake.shop, APP), /500/)
+  restore()
+  assert.equal(await bal('v0'), 4)
+  fake.products.splice(0, 1)
+  fake.clock.at = t(200)
+  await setUp(database.db, fake.shop, APP)
+  assert.equal(await bal('v0'), 0)
+  assert.ok((await theVariant('v0'))?.removedAt)
+})
+
+test('a short page that is not the last one stops the read, and removes nothing', async () => {
+  const fake = storeAt(0, { products: many(120) })
+  await setUp(database.db, fake.shop, APP)
+  uninstall(fake)
+  fake.clock.at = t(100)
+  // A store that gives 50 products a page, whatever is asked
+  const restore = onPage(fake, () => Response.json({ items: fake.products.slice(0, 50), total: 120 }))
+  await assert.rejects(setUp(database.db, fake.shop, APP), /50 of 120/)
+  restore()
+  assert.equal((await theShop())?.syncState, 'syncing')
+  assert.equal((await entries()).filter((m) => m.type === 'variant_removed').length, 0)
+  await setUp(database.db, fake.shop, APP)
+  assert.equal((await theShop())?.syncState, 'ready')
 })
 
 test('ensureWebhook leaves a complete subscription alone', async () => {

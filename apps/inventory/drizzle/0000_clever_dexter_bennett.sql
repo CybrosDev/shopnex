@@ -125,6 +125,7 @@ CREATE TABLE "app_inventory"."shops" (
 	"channels" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"sync_state" text DEFAULT 'new' NOT NULL,
 	"synced_at" timestamp (3) with time zone,
+	"sync_run_id" uuid,
 	"can_adjust" boolean DEFAULT true NOT NULL,
 	"next_po_number" integer DEFAULT 1 NOT NULL,
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
@@ -151,6 +152,7 @@ CREATE TABLE "app_inventory"."variants" (
 	"live_quantity" integer,
 	"removed_at" timestamp (3) with time zone,
 	"state_at" timestamp (3) with time zone,
+	"sync_run_id" uuid,
 	CONSTRAINT "variants_instance_shop_id_variant_id_pk" PRIMARY KEY("instance","shop_id","variant_id")
 );
 --> statement-breakpoint

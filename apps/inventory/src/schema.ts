@@ -57,6 +57,8 @@ export const shops = inventory.table(
     channels: jsonb().$type<Record<string, string>>().notNull().default({}),
     syncState: text('sync_state').$type<'new' | 'syncing' | 'ready'>().notNull().default('new'),
     syncedAt: at('synced_at'),
+    // The read of the products that is going on or was last: a new id each time events were missed, kept by a retry
+    syncRunId: uuid('sync_run_id'),
     canAdjust: boolean('can_adjust').notNull().default(true),
     nextPoNumber: integer('next_po_number').notNull().default(1),
     createdAt: at('created_at').notNull().defaultNow(),
@@ -99,6 +101,8 @@ export const variants = inventory.table(
     removedAt: at('removed_at'),
     // The store's time of the newest state applied: an older event, arriving late, must not undo it
     stateAt: at('state_at'),
+    // The last read of the products that recorded it (`shops.sync_run_id`)
+    syncRunId: uuid('sync_run_id'),
   },
   (t) => [primaryKey({ columns: [t.instance, t.shopId, t.variantId] })],
 )

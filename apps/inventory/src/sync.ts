@@ -29,27 +29,26 @@ const ofShop = (table: typeof shops | typeof variants, key: ShopKey) =>
   and(eq(table.instance, key.instance), eq(table.shopId, key.shopId))
 
 /**
- * The app's subscriptions (its token sees no others), and the one that serves: it is alone, on and has every topic.
- * With two, each event would come twice under different ids, and count twice.
+ * Makes sure that the app has one subscription, on, with every topic and the app's address. It is changed in place:
+ * deleting it would delete the events that the store has yet to deliver. `onGap` runs before the change when events were
+ * missed, or came twice (two subscriptions send each event under different ids). A new address alone is no gap.
  */
-async function findWebhooks(shop: ShopContext, appUrl: string) {
-  const all = await shop.admin.api.get('/webhooks')
+export async function ensureWebhook(shop: ShopContext, appUrl: string, onGap?: () => Promise<unknown>): Promise<void> {
+  const { api } = shop.admin
+  // Newest first, and only those made with this app's token
+  const [own, ...extra] = await api.get('/webhooks')
   const url = `${appUrl}/shopnex/webhook`
-  const [first, ...others] = all
-  const serves =
-    others.length === 0 && first?.url === url && first.active && TOPICS.every((t) => first.topics.includes(t))
-  return { all, url, current: serves ? first : undefined }
+  const complete = !!own?.active && TOPICS.every((topic) => own.topics.includes(topic))
+  if (!complete || extra.length > 0) await onGap?.()
+
+  const wanted = { url, topics: [...TOPICS], active: true }
+  if (!own) await api.post('/webhooks', { body: { ...wanted, description: 'Inventory' } })
+  else if (!complete || own.url !== url)
+    await api.patch('/webhooks/{id}', { params: { path: { id: own.id } }, body: wanted })
+  for (const { id } of extra) await api.delete('/webhooks/{id}', { params: { path: { id } } })
 }
 
-/** Replaces whatever subscriptions there are, unless the one that serves is there already */
-export async function ensureWebhook(shop: ShopContext, appUrl: string): Promise<void> {
-  const { all, url, current } = await findWebhooks(shop, appUrl)
-  if (current) return
-  for (const { id } of all) await shop.admin.api.delete('/webhooks/{id}', { params: { path: { id } } })
-  await shop.admin.api.post('/webhooks', { body: { url, description: 'Inventory', topics: [...TOPICS], active: true } })
-}
-
-/** Every product, each once, with the time at which the store answered. Throws when a page cannot be read */
+/** Every product, each once, with the time at which the store answered. Throws when it cannot read them all */
 export async function* readProducts(shop: ShopContext): AsyncGenerator<{ readAt: Date; products: StoreProduct[] }> {
   const seen = new Set<string>()
   let offset = 0
@@ -59,16 +58,21 @@ export async function* readProducts(shop: ShopContext): AsyncGenerator<{ readAt:
     if (!response.ok) throw new Error(`GET /products: ${response.status}`)
     const storeTime = new Date(response.headers.get('date') ?? NaN)
     const readAt = Math.abs(+now - +storeTime) > CLOCK_TOLERANCE_MS ? storeTime : now
-    const { items } = (await response.json()) as { items: StoreProduct[] }
+    const { items, total } = (await response.json()) as { items: StoreProduct[]; total: number }
     // Pages overlap by one product. When it is not there, others were deleted meanwhile and moved some past us: go back
     if (offset > 0 && !(items[0] && seen.has(items[0].id))) {
       offset = Math.max(0, offset - PAGE)
       continue
     }
+    // A short page is the last one, unless the store gives fewer than we ask for. `total` is counted with each
+    // page, so products deleted since the first one make no difference
+    const last = items.length < PAGE
+    if (last && !(offset + items.length >= total))
+      throw new Error(`GET /products: ended at ${offset + items.length} of ${total}`)
     const products = items.filter((p) => !seen.has(p.id))
     for (const p of products) seen.add(p.id)
     yield { readAt, products }
-    if (items.length < PAGE) return
+    if (last) return
     offset += PAGE - 1
   }
 }
@@ -87,36 +91,35 @@ export function setUp(db: Db, shop: ShopContext, appUrl: string): Promise<void> 
 
 async function sync(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
   const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
-  if (!(await findWebhooks(shop, appUrl)).current) {
-    // Events were missed. Say so before subscribing: a crash in between must not leave the shop ready
-    await withShop(db, key, (tx) => tx.update(shops).set({ syncState: 'syncing' }).where(ofShop(shops, key)))
-    await ensureWebhook(shop, appUrl)
-  }
+  // Before the subscription is changed: a crash in between must not leave the shop ready
+  await ensureWebhook(shop, appUrl, () =>
+    withShop(db, key, (tx) =>
+      tx.update(shops).set({ syncState: 'syncing', syncRunId: randomUUID() }).where(ofShop(shops, key)),
+    ),
+  )
 
   const [{ name, currency }, channels] = await Promise.all([
     shop.admin.api.get('/shop'),
     shop.admin.api.get('/channels'),
   ])
-  const ready = await withShop(db, key, async (tx, row) => {
+  const runId = await withShop(db, key, async (tx, row) => {
     const ready = row.syncState === 'ready'
+    const runId = row.syncRunId ?? randomUUID()
     const names = { ...row.channels, ...Object.fromEntries(channels.map((c) => [c.id, c.name])) }
     await tx
       .update(shops)
-      .set({ name, currency, channels: names, syncState: ready ? 'ready' : 'syncing' })
+      .set({ name, currency, channels: names, syncState: ready ? 'ready' : 'syncing', syncRunId: runId })
       .where(ofShop(shops, key))
-    return ready
+    return ready ? null : runId
   })
-  if (ready) return
+  if (!runId) return
 
-  const webhook = (await findWebhooks(shop, appUrl)).current
-  if (!webhook) throw new Error('The webhook subscription is gone')
-  const run = { id: randomUUID(), subscribedAt: new Date(webhook.createdAt) }
   const found = new Set<string>()
   let lastReadAt = new Date()
   for await (const { readAt, products } of readProducts(shop)) {
     lastReadAt = readAt
     for (const p of products) for (const v of p.variants) found.add(v.id)
-    await withShop(db, key, (tx) => saveProducts(tx, key, run, readAt, products))
+    await withShop(db, key, (tx) => saveProducts(tx, key, runId, readAt, products))
   }
 
   await withShop(db, key, async (tx) => {
@@ -125,7 +128,8 @@ async function sync(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
       .from(variants)
       .where(and(ofShop(variants, key), isNull(variants.removedAt)))
     for (const { id } of known)
-      if (!found.has(id)) await applyRemovedVariant(tx, key, id, lastReadAt, `sync:${run.id}:${id}`)
+      // A source of its own: an earlier try of this run may have recorded a reading of the variant
+      if (!found.has(id)) await applyRemovedVariant(tx, key, id, lastReadAt, `sync:${runId}:removed:${id}`)
     await tx.update(shops).set({ syncState: 'ready', syncedAt: new Date() }).where(ofShop(shops, key))
   })
 }
@@ -133,7 +137,7 @@ async function sync(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
 async function saveProducts(
   tx: Tx,
   key: ShopKey,
-  run: { id: string; subscribedAt: Date },
+  runId: string,
   readAt: Date,
   products: StoreProduct[],
 ): Promise<void> {
@@ -146,8 +150,9 @@ async function saveProducts(
   for (const product of products)
     for (const v of product.variants) {
       const row = rows.get(v.id)
-      // Read by an earlier run since we subscribed: the events in the inbox tell the rest
-      if (row?.stateAt && (row.stateAt >= run.subscribedAt || row.stateAt > readAt)) continue
+      // Read by an earlier try of this run: the events in the inbox tell the rest
+      if (row?.syncRunId === runId) continue
+      if (row?.stateAt && row.stateAt > readAt) continue
       const quantity = v.inventoryQuantity
       const state = {
         productId: product.id,
@@ -158,13 +163,14 @@ async function saveProducts(
         liveQuantity: quantity,
         removedAt: null,
         stateAt: readAt,
+        syncRunId: runId,
       }
       await tx
         .insert(variants)
         .values({ ...key, ...state, variantId: v.id })
         .onConflictDoUpdate({ target: [variants.instance, variants.shopId, variants.variantId], set: state })
 
-      const reading = { variantId: v.id, readAt, source: row ? `sync:${run.id}:${v.id}` : `opening:${v.id}` }
+      const reading = { variantId: v.id, readAt, source: row ? `sync:${runId}:${v.id}` : `opening:${v.id}` }
       if (!row?.tracked) {
         if (quantity !== null) await postReading(tx, key, { ...reading, liveQuantity: quantity, type: 'opening' })
       }
