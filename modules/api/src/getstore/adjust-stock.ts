@@ -59,7 +59,7 @@ const adjust = scoped('write_products')
         .from(appData)
         .where(and(eq(appData.installationId, installation.id), eq(appData.key, KEY)))
         .for('update')
-      const done = row!.value as Done[]
+      const done = (row?.value ?? []) as Done[]
 
       const before = done.find((d) => d.id === input.adjustmentId)
       if (before) return { inventoryQuantity: before.q, applied: false, updatedAt: before.at }
@@ -92,7 +92,7 @@ const adjust = scoped('write_products')
       }
 
       const at = new Date().toISOString()
-      const quantity = changed.inventoryQuantity!
+      const quantity = changed.inventoryQuantity ?? input.delta // never null after the update; an untracked variant started at 0
       await tx
         .update(appData)
         .set({
