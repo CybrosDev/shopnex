@@ -53,6 +53,8 @@ export const shops = inventory.table(
     ...key,
     name: text(),
     currency: text(),
+    // Channel names by id. A deleted channel keeps its name, for the orders it brought
+    channels: jsonb().$type<Record<string, string>>().notNull().default({}),
     syncState: text('sync_state').$type<'new' | 'syncing' | 'ready'>().notNull().default('new'),
     syncedAt: at('synced_at'),
     canAdjust: boolean('can_adjust').notNull().default(true),
@@ -149,7 +151,6 @@ export const orders = inventory.table(
     orderId: text('order_id').notNull(),
     number: text().notNull(),
     channelId: text('channel_id'),
-    channelName: text('channel_name'),
     currency: text().notNull(),
     placedAt: at('placed_at').notNull(),
     createdEventAt: at('created_event_at'),
@@ -191,6 +192,7 @@ export const orderLines = inventory.table(
   (t) => [
     primaryKey({ columns: [t.instance, t.shopId, t.lineId] }),
     index('order_lines_order_idx').on(t.instance, t.shopId, t.orderId),
+    index('order_lines_variant_idx').on(t.instance, t.shopId, t.variantId),
   ],
 )
 

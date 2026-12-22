@@ -1,5 +1,5 @@
 {
-  "id": "de506288-ba99-4a10-a2a4-14daa2451a9b",
+  "id": "35e13ec8-5513-43dd-8900-8bb900ab5c36",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -56,7 +56,11 @@
       "compositePrimaryKeys": {
         "drifts_instance_shop_id_variant_id_pk": {
           "name": "drifts_instance_shop_id_variant_id_pk",
-          "columns": ["instance", "shop_id", "variant_id"]
+          "columns": [
+            "instance",
+            "shop_id",
+            "variant_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -160,7 +164,11 @@
       "compositePrimaryKeys": {
         "inbox_instance_shop_id_webhook_id_pk": {
           "name": "inbox_instance_shop_id_webhook_id_pk",
-          "columns": ["instance", "shop_id", "webhook_id"]
+          "columns": [
+            "instance",
+            "shop_id",
+            "webhook_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -451,7 +459,11 @@
         "movements_source_key": {
           "name": "movements_source_key",
           "nullsNotDistinct": false,
-          "columns": ["instance", "shop_id", "source"]
+          "columns": [
+            "instance",
+            "shop_id",
+            "source"
+          ]
         }
       },
       "policies": {},
@@ -576,13 +588,44 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "order_lines_variant_idx": {
+          "name": "order_lines_variant_idx",
+          "columns": [
+            {
+              "expression": "instance",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "shop_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "variant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "order_lines_instance_shop_id_line_id_pk": {
           "name": "order_lines_instance_shop_id_line_id_pk",
-          "columns": ["instance", "shop_id", "line_id"]
+          "columns": [
+            "instance",
+            "shop_id",
+            "line_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -620,12 +663,6 @@
         },
         "channel_id": {
           "name": "channel_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "channel_name": {
-          "name": "channel_name",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -712,7 +749,11 @@
       "compositePrimaryKeys": {
         "orders_instance_shop_id_order_id_pk": {
           "name": "orders_instance_shop_id_order_id_pk",
-          "columns": ["instance", "shop_id", "order_id"]
+          "columns": [
+            "instance",
+            "shop_id",
+            "order_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -880,6 +921,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "channels": {
+          "name": "channels",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
         "sync_state": {
           "name": "sync_state",
           "type": "text",
@@ -920,7 +968,10 @@
       "compositePrimaryKeys": {
         "shops_instance_shop_id_pk": {
           "name": "shops_instance_shop_id_pk",
-          "columns": ["instance", "shop_id"]
+          "columns": [
+            "instance",
+            "shop_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -962,7 +1013,11 @@
       "compositePrimaryKeys": {
         "users_instance_shop_id_user_id_pk": {
           "name": "users_instance_shop_id_user_id_pk",
-          "columns": ["instance", "shop_id", "user_id"]
+          "columns": [
+            "instance",
+            "shop_id",
+            "user_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -1047,7 +1102,11 @@
       "compositePrimaryKeys": {
         "variants_instance_shop_id_variant_id_pk": {
           "name": "variants_instance_shop_id_variant_id_pk",
-          "columns": ["instance", "shop_id", "variant_id"]
+          "columns": [
+            "instance",
+            "shop_id",
+            "variant_id"
+          ]
         }
       },
       "uniqueConstraints": {},

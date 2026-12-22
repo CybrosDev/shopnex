@@ -24,7 +24,8 @@ type StockEvent = {
   adjustmentId?: string
 }
 type StoreVariant = { id: string; title: string; sku: string | null; inventoryQuantity: number | null }
-type ProductEvent = { id: string; title: string; variants: StoreVariant[] }
+/** What we use of a product as the store's API and webhooks give it */
+export type StoreProduct = { id: string; title: string; variants: StoreVariant[] }
 type RefundedOrder = StoreOrder & { refund: { id: string; amountCents: number } }
 
 type VariantRow = typeof variants.$inferSelect
@@ -54,7 +55,7 @@ export async function applyEvent(tx: Tx, key: ShopKey, event: StoreEvent): Promi
       return applyOrder(tx, key, event)
     case 'product.created':
     case 'product.updated':
-      return applyProduct(tx, key, event, event.data as ProductEvent)
+      return applyProduct(tx, key, event, event.data as StoreProduct)
     case 'product.deleted': {
       const { id } = event.data as { id: string }
       for (const variantId of await listVariants(tx, key, id))
@@ -165,7 +166,7 @@ async function applyEdit(
       .values({ ...key, ...state, variantId, productId: data.productId, productTitle: '', variantTitle: '' })
 }
 
-const stopTracking = (tx: Tx, key: ShopKey, variantId: string, at: Date, source: string) =>
+export const stopTracking = (tx: Tx, key: ShopKey, variantId: string, at: Date, source: string) =>
   postReading(tx, key, {
     variantId,
     liveQuantity: 0,
@@ -213,7 +214,7 @@ async function applyOrder(tx: Tx, key: ShopKey, event: StoreEvent): Promise<void
   )
 }
 
-async function applyProduct(tx: Tx, key: ShopKey, event: StoreEvent, product: ProductEvent): Promise<void> {
+async function applyProduct(tx: Tx, key: ShopKey, event: StoreEvent, product: StoreProduct): Promise<void> {
   const { at } = event
   for (const v of product.variants) {
     const source = `event:${event.id}:${v.id}`

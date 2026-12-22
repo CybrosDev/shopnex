@@ -4,14 +4,17 @@
 //
 //   GET  /            Embedded pages: overview, stock, settings (session token)
 //   GET  /nav.js      Moves between the pages with a fresh session token
+//   POST /shopnex/webhook    What changed in the store. Applied in the background, in this process
 import { readFileSync } from 'node:fs'
 import { serve } from '@hono/node-server'
 import { createShopnexApp } from '@shopnex/app'
 import { openAppDatabase } from '@shopnex/app/store'
 import { buildApp } from './app'
+import { oneAtATime, processInbox, pruneInbox } from './inbox'
 import { log } from './log'
 import { migrationsFolder } from './migrations'
 import { SCHEMA } from './schema'
+import { setUp } from './sync'
 
 if (!process.env.APP_DATABASE_URL) {
   log.error('APP_DATABASE_URL is not set: Inventory keeps its data in a database of its own')
@@ -32,8 +35,22 @@ const shopnex = createShopnexApp({
   clientId: process.env.INVENTORY_CLIENT_ID,
   appUrl: APP_URL,
   appKey: process.env.INVENTORY_APP_KEY,
+  // Not awaited: the store waits 10 seconds, and reading a large shop takes longer
+  onInstalled: (shop) =>
+    void setUp(database.db, shop, APP_URL).catch((error: unknown) =>
+      log.error({ err: error, instance: shop.instance, shopId: shop.shopId }, 'Setup failed'),
+    ),
 })
 
-const app = buildApp({ shopnex, db: database.db, appUrl: APP_URL })
+const BATCH = 100
+const runInbox = oneAtATime(async () => {
+  // A full batch means that more may be due
+  while ((await processInbox(database.db, BATCH)) === BATCH);
+})
+setInterval(() => void runInbox(), 2000)
+const prune = oneAtATime(() => pruneInbox(database.db))
+setInterval(() => void prune(), 3600_000)
+
+const app = buildApp({ shopnex, db: database.db, appUrl: APP_URL, onWebhook: () => void runInbox() })
 
 serve({ fetch: app.fetch, port: PORT }, () => log.info('Inventory app on %s (port %d)', APP_URL, PORT))

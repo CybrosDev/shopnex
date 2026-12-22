@@ -88,7 +88,7 @@ export type FakeShopOptions = {
   products?: Row[]
   orders?: Row[]
   channels?: Row[]
-  /** The store's clock: the `date` header of product pages and the time of adjustments */
+  /** The store's clock: the `date` header of product pages, the time of adjustments and of subscriptions */
   now?: () => Date
 }
 
@@ -172,7 +172,14 @@ export function fakeShop(opts: FakeShopOptions = {}) {
     if (method === 'GET' && path === '/channels') return { status: 200, body: channels }
     if (method === 'GET' && path === '/webhooks') return { status: 200, body: webhooks }
     if (method === 'POST' && path === '/webhooks') {
-      const hook = { id: randomUUID(), secret: 'whsec_fake', active: true, description: '', ...body }
+      const hook = {
+        id: randomUUID(),
+        secret: 'whsec_fake',
+        active: true,
+        description: '',
+        createdAt: now().toISOString(),
+        ...body,
+      }
       webhooks.push(hook)
       return { status: 200, body: hook }
     }

@@ -84,7 +84,6 @@ CREATE TABLE "app_inventory"."orders" (
 	"order_id" text NOT NULL,
 	"number" text NOT NULL,
 	"channel_id" text,
-	"channel_name" text,
 	"currency" text NOT NULL,
 	"placed_at" timestamp (3) with time zone NOT NULL,
 	"created_event_at" timestamp (3) with time zone,
@@ -123,6 +122,7 @@ CREATE TABLE "app_inventory"."shops" (
 	"shop_id" text NOT NULL,
 	"name" text,
 	"currency" text,
+	"channels" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"sync_state" text DEFAULT 'new' NOT NULL,
 	"synced_at" timestamp (3) with time zone,
 	"can_adjust" boolean DEFAULT true NOT NULL,
@@ -159,4 +159,5 @@ CREATE UNIQUE INDEX "locations_default_key" ON "app_inventory"."locations" USING
 CREATE INDEX "movements_variant_idx" ON "app_inventory"."movements" USING btree ("instance","shop_id","variant_id","seq");--> statement-breakpoint
 CREATE INDEX "movements_order_idx" ON "app_inventory"."movements" USING btree ("instance","shop_id","order_id");--> statement-breakpoint
 CREATE INDEX "order_lines_order_idx" ON "app_inventory"."order_lines" USING btree ("instance","shop_id","order_id");--> statement-breakpoint
+CREATE INDEX "order_lines_variant_idx" ON "app_inventory"."order_lines" USING btree ("instance","shop_id","variant_id");--> statement-breakpoint
 CREATE INDEX "outbox_due_idx" ON "app_inventory"."outbox" USING btree ("status","next_attempt_at");

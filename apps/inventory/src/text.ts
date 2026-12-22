@@ -14,6 +14,9 @@ export const text = {
   overview: {
     subtitle: 'What you have, what it cost and where it went',
     empty: 'Nothing recorded yet. Stock changes will appear here once the first sync has run.',
+    reading: 'Reading your products…',
+    checkAgain: 'Check again',
+    setupFailed: 'Inventory could not finish setting up. Open this page again in a moment to retry.',
   },
   stock: {
     subtitle: 'Every product and variant, with its history',
@@ -21,6 +24,7 @@ export const text = {
   },
   notes: {
     stoppedTracking: 'Stopped tracking',
+    whileUninstalled: 'While uninstalled',
   },
   settings: {
     subtitle: 'How this app works for your shop',

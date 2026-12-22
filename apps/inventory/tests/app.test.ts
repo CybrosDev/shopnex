@@ -31,6 +31,11 @@ describe('pages', () => {
     },
   } as unknown as ShopnexApp
   const app = () => buildApp({ shopnex, db: database.db, appUrl: 'https://inventory.example.com' })
+  const open = (fake: ReturnType<typeof fakeShop>) => {
+    const authenticate = async () => ({ ...fake.shop, shop: { id: 'default' }, userId: 'u1' })
+    const its = { ...shopnex, authenticate } as unknown as ShopnexApp
+    return buildApp({ shopnex: its, db: database.db, appUrl: 'https://inventory.example.com' }).request('/')
+  }
 
   test('the overview opens with the tabs', async () => {
     const response = await app().request('/')
@@ -51,6 +56,38 @@ describe('pages', () => {
     const html = await (await app().request('/')).text()
     assert.match(html, new RegExp(`data-download-failed="${text.nav.downloadFailed}"`))
     assert.match(html, new RegExp(`data-move-failed="${text.nav.moveFailed}"`))
+  })
+
+  test('the first page load sets the shop up', async () => {
+    const fake = fakeShop({ products: [product()] })
+    const html = await (await open(fake)).text()
+    assert.match(html, new RegExp(text.overview.empty))
+    assert.equal(fake.webhooks.length, 1)
+    assert.equal((await database.db.select().from(shops))[0]?.syncState, 'ready')
+  })
+
+  test('shows that the products are being read, for as long as it takes', async () => {
+    const fake = fakeShop({ products: [product()] })
+    let finish = () => {}
+    fake.hooks.before(() => new Promise<void>((resolve) => void (finish = resolve)))
+    const html = await (await open(fake)).text()
+    assert.match(html, new RegExp(text.overview.reading))
+    assert.doesNotMatch(html, new RegExp(text.overview.setupFailed))
+    finish()
+    assert.match(await (await open(fake)).text(), new RegExp(text.overview.empty))
+  })
+
+  test('a failed setup is told in plain words, and tried again on the next load', async () => {
+    const fake = fakeShop({ products: [product()] })
+    fake.hooks.failNext('before')
+    const response = await open(fake)
+    assert.equal(response.status, 200)
+    const html = await response.text()
+    assert.match(html, new RegExp(text.overview.setupFailed))
+    assert.doesNotMatch(html, /fetch failed/)
+    const retried = await (await open(fake)).text()
+    assert.doesNotMatch(retried, new RegExp(text.overview.setupFailed))
+    assert.match(retried, new RegExp(text.overview.empty))
   })
 
   test('nav.js is JavaScript', async () => {

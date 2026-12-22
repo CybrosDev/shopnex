@@ -4,6 +4,9 @@ import { openAppDatabase } from '@shopnex/app/store'
 import { migrationsFolder } from '../src/migrations'
 import { SCHEMA } from '../src/schema'
 
+// Some tests make things fail. LOG_LEVEL=error shows what was logged
+process.env.LOG_LEVEL ??= 'silent'
+
 export async function testDatabase() {
   const database = await openAppDatabase({ databaseUrl: 'pglite:memory', schema: SCHEMA })
   await database.migrate(migrationsFolder())
