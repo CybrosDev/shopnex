@@ -1,0 +1,131 @@
+// The list of products and variants, the history of one, and changing its stock.
+import { and, asc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { adjust, checkReason } from '../adjustments'
+import type { Db, ShopKey } from '../db'
+import { InputError, parseQuantity } from '../input'
+import { type Movement, history } from '../ledger'
+import { StockPage } from '../pages/stock'
+import { VariantPage } from '../pages/variant'
+import { orders, variants } from '../schema'
+import { text } from '../text'
+import {
+  type Deps,
+  UUID,
+  answer,
+  itemColumns,
+  keyOf,
+  notFound,
+  notFoundPage,
+  readForm,
+  readNote,
+  readShop,
+  requireName,
+  staffNames,
+  zoneOf,
+} from './shared'
+
+const PAGE = 50
+
+const ofShop = (key: ShopKey) => and(eq(variants.instance, key.instance), eq(variants.shopId, key.shopId))
+/** A whole number from an address, or undefined */
+const whole = (typed = '') => (/^\d{1,15}$/.test(typed) ? Number(typed) : undefined)
+
+async function findVariant(db: Db, key: ShopKey, variantId: string) {
+  if (variantId.includes('\0')) return undefined
+  const [row] = await db
+    .select(itemColumns(db))
+    .from(variants)
+    .where(and(ofShop(key), eq(variants.variantId, variantId)))
+  return row
+}
+
+async function ordersOf(db: Db, key: ShopKey, rows: Movement[]) {
+  const ids = [...new Set(rows.flatMap((r) => r.orderId ?? []))]
+  const found = await db
+    .select({ id: orders.orderId, number: orders.number, channelId: orders.channelId })
+    .from(orders)
+    .where(and(eq(orders.instance, key.instance), eq(orders.shopId, key.shopId), inArray(orders.orderId, ids)))
+  return new Map(found.map((o) => [o.id, o]))
+}
+
+export function stockRoutes({ shopnex, db }: Deps) {
+  const app = new Hono()
+
+  app.get('/stock', async (c) => {
+    const key = keyOf(await shopnex.authenticate(c))
+    const q = (c.req.query('q') ?? '').replaceAll('\0', '').trim().slice(0, 200)
+    const columns = itemColumns(db)
+    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`
+    const where = and(
+      ofShop(key),
+      q ? or(ilike(columns.product, like), ilike(columns.variant, like), ilike(variants.sku, like)) : undefined,
+    )
+    const pages = Math.max(1, Math.ceil((await db.$count(variants, where)) / PAGE))
+    const page = Math.min(Math.max(whole(c.req.query('page')) ?? 1, 1), pages)
+    const rows = await db
+      .select(columns)
+      .from(variants)
+      .where(where)
+      .orderBy(
+        sql`${variants.removedAt} is not null`,
+        asc(columns.product),
+        asc(columns.variant),
+        asc(variants.variantId),
+      )
+      .limit(PAGE)
+      .offset((page - 1) * PAGE)
+    return c.html(<StockPage rows={rows} q={q} page={page} pages={pages} />)
+  })
+
+  app.get('/stock/:variantId', async (c) => {
+    const { userId, ...session } = await shopnex.authenticate(c)
+    const key = keyOf(session)
+    const item = await findVariant(db, key, c.req.param('variantId'))
+    if (!item) return notFoundPage(c)
+    const before = whole(c.req.query('before'))
+    // One more than is shown, to know whether there are older ones
+    const found = await history(db, key, item.variantId, { limit: PAGE + 1, before })
+    const rows = found.slice(0, PAGE)
+    const [shop, names, byId] = await Promise.all([readShop(db, key), staffNames(db, key), ordersOf(db, key, rows)])
+    return c.html(
+      <VariantPage
+        item={item}
+        rows={rows.map((row) => {
+          const order = byId.get(row.orderId ?? '')
+          return {
+            ...row,
+            order: order && { number: order.number, channel: shop?.channels[order.channelId ?? ''] },
+            by: names.get(row.userId ?? ''),
+          }
+        })}
+        paged={before !== undefined}
+        older={found.length > PAGE ? rows.at(-1)!.seq : undefined}
+        named={names.has(userId)}
+        canAdjust={shop?.canAdjust ?? false}
+        zone={zoneOf(c)}
+      />,
+    )
+  })
+
+  app.post('/api/adjust', async (c) => {
+    const session = await shopnex.authenticate(c)
+    const key = keyOf(session)
+    const form = await readForm(c)
+    const item = await findVariant(db, key, form('variantId'))
+    if (!item) return notFound(c)
+    await requireName(db, key, session.userId)
+    const quantity = parseQuantity(form('quantity'), { allowNegative: true })
+    if ('error' in quantity) throw new InputError(quantity.error)
+    const reason = form('reason')
+    checkReason(reason, quantity.value)
+    const requestId = form('requestId')
+    if (!UUID.test(requestId)) throw new InputError(text.adjust.alreadySent)
+    const { variantId } = item
+    const note = readNote(form('note'))
+    const change = { requestId, variantId, quantity: quantity.value, reason, note, userId: session.userId }
+    return answer(c, await adjust(db, session, change))
+  })
+
+  return app
+}

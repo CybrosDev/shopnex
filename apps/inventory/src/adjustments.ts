@@ -1,5 +1,5 @@
 // What staff do to the stock from the app: changes with a reason, and settling an edit that undid other changes.
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, or, sql } from 'drizzle-orm'
 import type { ShopContext } from '@shopnex/app'
 import { type Db, type ShopKey, withShop } from './db'
 import { InputError } from './input'
@@ -18,6 +18,19 @@ const DIRECTION: Record<AdjustReason, -1 | 0 | 1> = {
   recount: 0,
 }
 
+/** The reasons that can explain a change of this size, for a form. 0: any */
+export const reasonsFor = (delta: number): { value: AdjustReason; label: string }[] =>
+  (Object.keys(DIRECTION) as AdjustReason[])
+    .filter((reason) => DIRECTION[reason] * delta >= 0)
+    .map((value) => ({ value, label: text.types[value] }))
+
+/** Throws an InputError when the reason is not one, or cannot be why the stock changed that way */
+export function checkReason(reason: string, delta: number): asserts reason is AdjustReason {
+  if (!Object.hasOwn(DIRECTION, reason)) throw new InputError(text.adjust.unknownReason)
+  if (DIRECTION[reason as AdjustReason] * delta < 0)
+    throw new InputError(delta > 0 ? text.adjust.onlyReduces : text.adjust.onlyAdds)
+}
+
 /** Changes the store's stock. Throws an InputError, with nothing stored, for what makes no sense. A repeated `requestId` changes it once */
 export async function adjust(
   db: Db,
@@ -32,9 +45,8 @@ export async function adjust(
   },
 ): Promise<PushResult> {
   const { requestId: id, variantId, quantity: delta, reason, note, userId } = input
-  if (!Object.hasOwn(DIRECTION, reason)) throw new InputError(text.adjust.unknownReason)
   if (!Number.isInteger(delta) || delta === 0) throw new InputError(text.input.quantity)
-  if (DIRECTION[reason] * delta < 0) throw new InputError(delta > 0 ? text.adjust.onlyReduces : text.adjust.onlyAdds)
+  checkReason(reason, delta)
   const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
   await withShop(db, key, async (tx, { canAdjust }) => {
     if (!canAdjust) throw new InputError(text.adjust.unavailable)
@@ -97,4 +109,24 @@ export async function resolveOverwrite(
     return undefined
   })
   return settled === undefined ? push(db, shop, movementId) : settled
+}
+
+/** Settles the review of a removed variant. Its units already left the ledger when it was removed */
+export async function settleRemoved(db: Db, key: ShopKey, movementId: string): Promise<void> {
+  const settled = await withShop(db, key, (tx) =>
+    tx
+      .update(movements)
+      .set({ resolution: 'written_off' })
+      .where(
+        and(
+          eq(movements.instance, key.instance),
+          eq(movements.shopId, key.shopId),
+          eq(movements.id, movementId),
+          eq(movements.review, 'variant_removed'),
+          or(isNull(movements.resolution), eq(movements.resolution, 'written_off')),
+        ),
+      )
+      .returning({ id: movements.id }),
+  )
+  if (settled.length === 0) throw new InputError(text.review.settled)
 }

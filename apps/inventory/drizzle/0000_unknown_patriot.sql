@@ -128,6 +128,7 @@ CREATE TABLE "app_inventory"."shops" (
 	"sync_state" text DEFAULT 'new' NOT NULL,
 	"synced_at" timestamp (3) with time zone,
 	"sync_run_id" uuid,
+	"checked_at" timestamp (3) with time zone,
 	"can_adjust" boolean DEFAULT true NOT NULL,
 	"next_po_number" integer DEFAULT 1 NOT NULL,
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,

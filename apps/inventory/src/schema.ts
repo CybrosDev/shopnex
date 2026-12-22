@@ -59,6 +59,8 @@ export const shops = inventory.table(
     syncedAt: at('synced_at'),
     // The read of the products that is going on or was last: a new id each time events were missed, kept by a retry
     syncRunId: uuid('sync_run_id'),
+    // When the last complete comparison with the store's stock was done
+    checkedAt: at('checked_at'),
     canAdjust: boolean('can_adjust').notNull().default(true),
     nextPoNumber: integer('next_po_number').notNull().default(1),
     createdAt: at('created_at').notNull().defaultNow(),

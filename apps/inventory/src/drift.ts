@@ -30,8 +30,10 @@ type Read = { readAt: Date; items: Item[] }
 /** `orders`: whether the store's recent orders are here, as one of them may explain a difference */
 type Check = { id: string; now: Date; orders: 'not read' | 'read' | 'failed' }
 
-const ofShop = (table: typeof drifts | typeof inbox | typeof orders | typeof outbox | typeof variants, key: ShopKey) =>
-  and(eq(table.instance, key.instance), eq(table.shopId, key.shopId))
+const ofShop = (
+  table: typeof drifts | typeof inbox | typeof orders | typeof outbox | typeof shops | typeof variants,
+  key: ShopKey,
+) => and(eq(table.instance, key.instance), eq(table.shopId, key.shopId))
 const ofVariant = (key: ShopKey, variantId: string) => and(ofShop(drifts, key), eq(drifts.variantId, variantId))
 const forget = (tx: Tx, key: ShopKey, variantId: string) => tx.delete(drifts).where(ofVariant(key, variantId))
 
@@ -60,7 +62,9 @@ async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
     }
   await whenReady(db, key, (tx) => closeMissing(tx, key, check, reads))
 
-  if (unsettled.length === 0) return
+  const done = () =>
+    whenReady(db, key, (tx) => tx.update(shops).set({ checkedAt: new Date() }).where(ofShop(shops, key)))
+  if (unsettled.length === 0) return void (await done())
   let failure: unknown
   try {
     await fetchOrders(db, shop, key, await ordersSince(db, key, now, unsettled))
@@ -71,6 +75,7 @@ async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
   }
   for (const read of unsettled) await whenReady(db, key, (tx) => compare(tx, key, check, read))
   if (failure) throw failure
+  await done()
 }
 
 /** Does nothing for a shop whose products are being read again: that records everything */
@@ -331,6 +336,10 @@ export const openDrifts = (db: Db | Tx, key: ShopKey): Promise<Drift[]> => {
     .orderBy(asc(drifts.firstSeenAt), asc(drifts.variantId))
 }
 
+/** The difference as it is now: an event applied since the check may explain some of it */
+export const differenceNow = async (db: Db | Tx, key: ShopKey, { variantId, liveQuantity, readAt }: Drift) =>
+  liveQuantity - (await balanceAt(db, key, variantId, readAt))
+
 /**
  * Records what staff say a difference was. Call it inside `withShop`. It goes by the store's number at the time of the read, not
  * by the stored difference: an event applied since may explain it. False when there is nothing left to accept.
@@ -344,7 +353,7 @@ export async function acceptDrift(
   const [drift] = await tx.delete(drifts).where(ofVariant(key, variantId)).returning()
   if (!drift) return false
   const { liveQuantity, readAt } = drift
-  if ((await balanceAt(tx, key, variantId, readAt)) === liveQuantity) return false
+  if ((await differenceNow(tx, key, drift)) === 0) return false
   const { reason: type, note, userId } = input
   const source = `accepted:${randomUUID()}`
   const posted = await postReading(tx, key, { variantId, liveQuantity, readAt, type, source, note, userId })

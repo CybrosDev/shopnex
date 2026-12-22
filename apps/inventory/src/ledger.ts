@@ -48,7 +48,7 @@ export async function post(tx: Tx, key: ShopKey, m: NewMovement): Promise<Moveme
   return movement ?? null
 }
 
-async function sum(tx: Tx, where: SQL | undefined): Promise<number> {
+async function sum(tx: Db | Tx, where: SQL | undefined): Promise<number> {
   const [row] = await tx
     .select({ total: sql`coalesce(sum(${movements.quantity}), 0)`.mapWith(Number) })
     .from(movements)
@@ -60,7 +60,7 @@ async function sum(tx: Tx, where: SQL | undefined): Promise<number> {
 export const balance = (tx: Tx, key: ShopKey, variantId: string): Promise<number> => sum(tx, ofVariant(key, variantId))
 
 /** What the store's number was at a moment, as far as the ledger knows */
-export const balanceAt = (tx: Tx, key: ShopKey, variantId: string, at: Date): Promise<number> =>
+export const balanceAt = (tx: Db | Tx, key: ShopKey, variantId: string, at: Date): Promise<number> =>
   sum(tx, and(ofVariant(key, variantId), lte(movements.liveAt, at)))
 
 /** `balanceAt` for many variants. One without movements is left out */

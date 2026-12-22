@@ -1,5 +1,5 @@
 {
-  "id": "87c32975-e0b4-41e3-9d06-7e2446fd21e8",
+  "id": "acfcee32-082d-4576-b075-68f9765926b2",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -936,6 +936,12 @@
         "sync_run_id": {
           "name": "sync_run_id",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
         },
