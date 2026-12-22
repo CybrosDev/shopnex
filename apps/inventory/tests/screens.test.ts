@@ -7,7 +7,7 @@ import { Hono } from 'hono'
 import { buildApp } from '../src/app'
 import { type ShopKey, withShop } from '../src/db'
 import { balance, postEvent, postReading } from '../src/ledger'
-import { drifts, movements, orderLines, orders, outbox, users, variants } from '../src/schema'
+import { drifts, movements, orderLines, orders, outbox, shops, suppliers, users, variants } from '../src/schema'
 import { setUp } from '../src/sync'
 import { text } from '../src/text'
 import { testDatabase } from './db'
@@ -40,7 +40,7 @@ async function open(opts: FakeShopOptions = {}, name: string | null = 'Ayesha') 
     },
     async post(path: string, body: object = {}) {
       const response = await app.request(path, { method: 'POST', body: JSON.stringify(body) })
-      const answer = (await response.json()) as { error?: string; message?: string }
+      const answer = (await response.json()) as { error?: string; message?: string; open?: string }
       return { status: response.status, ...answer }
     },
     ledger: () => withShop(db, key, (tx) => balance(tx, key, V)),
@@ -219,4 +219,59 @@ test('"Check now" records when the check was done', async () => {
   assert.equal((await s.post('/api/check-now')).status, 200)
   assert.ok(!(await s.page('/settings')).html.includes(text.settings.never))
   assert.equal((await database.db.select().from(outbox)).length, 0)
+})
+
+test('a purchase order is made, filled and ordered', async () => {
+  const s = await open()
+  await database.db.update(shops).set({ currency: 'OMR' })
+  assert.equal((await s.post('/api/suppliers', { name: ' ' })).status, 400)
+  assert.equal((await s.post('/api/suppliers', { name: '<b>Textiles' })).status, 200)
+  assert.ok((await s.page('/suppliers')).html.includes('&lt;b&gt;Textiles'))
+  const [supplier] = await database.db.select().from(suppliers)
+  const made = await s.post('/api/purchase-orders', { requestId: randomUUID(), supplierId: supplier!.id })
+  const path = made.open!
+  assert.ok((await s.page(`${path}?q=shirt`)).html.includes('Shirt / M'))
+
+  const add = (unitCost: string) => s.post(`/api${path}/lines`, { variantId: V, quantity: '2', unitCost })
+  assert.deepEqual(await add(''), { status: 400, error: text.input.price })
+  // Thousands, not a decimal comma: what was understood is shown back
+  assert.match((await add('1,250')).message!, /OMR\s1,250\.000/)
+  assert.equal((await s.post(`/api${path}/ordered`)).status, 200)
+  const { html } = await s.page(path)
+  assert.match(html, /OMR\s2,500\.000/)
+  assert.ok(html.includes(text.purchasing.statuses.ordered))
+  assert.ok((await s.page('/purchase-orders?status=ordered')).html.includes('PO-0001'))
+  assert.ok(!(await s.page('/purchase-orders?status=draft')).html.includes('PO-0001'))
+})
+
+test('purchase orders are newest first, and archived suppliers are not offered', async () => {
+  const s = await open()
+  await database.db.update(shops).set({ currency: 'USD' })
+  await s.post('/api/suppliers', { name: 'Textiles' })
+  const [supplier] = await database.db.select().from(suppliers)
+  for (let i = 0; i < 51; i++)
+    await s.post('/api/purchase-orders', { requestId: randomUUID(), supplierId: supplier!.id })
+  const { html } = await s.page('/purchase-orders')
+  assert.ok(html.indexOf('PO-0051') < html.indexOf('PO-0050'))
+  assert.ok(!html.includes('PO-0001'))
+  assert.ok((await s.page('/purchase-orders?page=2')).html.includes('PO-0001'))
+  assert.ok(html.includes(`value="${supplier!.id}"`))
+  assert.equal((await s.post(`/api/suppliers/${supplier!.id}/archive`)).status, 200)
+  assert.ok(!(await s.page('/purchase-orders')).html.includes(`value="${supplier!.id}"`))
+})
+
+test('a purchase order or supplier that does not exist answers 404', async () => {
+  const s = await open()
+  for (const id of [randomUUID(), 'nope']) {
+    assert.equal((await s.page(`/purchase-orders/${id}`)).status, 404)
+    for (const path of [
+      `suppliers/${id}/archive`,
+      `purchase-orders/${id}/cancelled`,
+      `purchase-orders/${id}/lines`,
+      `purchase-orders/${id}/lines/${id}/remove`,
+    ])
+      assert.equal((await s.post(`/api/${path}`)).status, 404, path)
+    assert.equal((await s.post('/api/suppliers', { id, name: 'X' })).status, 404)
+    assert.equal((await s.post('/api/purchase-orders', { requestId: randomUUID(), supplierId: id })).status, 404)
+  }
 })

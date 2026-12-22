@@ -3,11 +3,20 @@
 //   GET  /                              Overview: what needs review. Also sets the shop up, when installing did not
 //   GET  /stock                         Products and variants, with search
 //   GET  /stock/:variantId              The history of one, and the form that changes its stock
+//   GET  /purchase-orders               What was ordered, by status, and the form that makes an order
+//   GET  /purchase-orders/:id           One, with the search that adds items to it
+//   GET  /suppliers                     Who the shop buys from
 //   GET  /settings                      The person's name, the last stock check
 //   POST /api/adjust                    Change the stock of a variant
 //   POST /api/drifts/:variantId/accept  Say what a difference with the store was
 //   POST /api/movements/:id/restore     Undo an edit that may have undone other changes
 //   POST /api/movements/:id/keep        Leave such an edit, or mark a removed variant as seen
+//   POST /api/suppliers                 Add or change a supplier
+//   POST /api/suppliers/:id/archive     No longer offer it
+//   POST /api/purchase-orders           Make a purchase order. Answers the page to open
+//   POST /api/purchase-orders/:id/lines Add an item, or change its quantity and cost
+//   POST /api/purchase-orders/:id/lines/:lineId/remove
+//   POST /api/purchase-orders/:id/ordered, /cancelled
 //   POST /api/check-now                 Compare with the store now
 //   POST /api/name                      The person's name
 //   GET  /nav.js                        The script that moves between pages with a fresh session token
@@ -18,10 +27,13 @@ import { HTTPException } from 'hono/http-exception'
 import { receive } from './inbox'
 import { InputError } from './input'
 import { log } from './log'
+import { PurchasingError } from './purchasing'
 import { overviewRoutes } from './routes/overview'
+import { purchaseOrderRoutes } from './routes/purchase-orders'
 import { settingsRoutes } from './routes/settings'
 import type { Deps } from './routes/shared'
 import { stockRoutes } from './routes/stock'
+import { supplierRoutes } from './routes/suppliers'
 import { text } from './text'
 
 const navJs = readFileSync(new URL('./nav.js', import.meta.url), 'utf8')
@@ -40,6 +52,8 @@ export function buildApp(
 
   app.route('/', overviewRoutes(deps))
   app.route('/', stockRoutes(deps))
+  app.route('/', purchaseOrderRoutes(deps))
+  app.route('/', supplierRoutes(deps))
   app.route('/', settingsRoutes(deps))
 
   app.post('/shopnex/webhook', async (c) => {
@@ -57,6 +71,7 @@ export function buildApp(
   app.onError((error, c) => {
     if (error instanceof HTTPException) return error.getResponse()
     if (error instanceof InputError) return c.json({ error: error.message }, 400)
+    if (error instanceof PurchasingError) return c.json({ error: error.message }, error.status)
     log.error('%s %s failed: %s', c.req.method, c.req.path, error)
     return c.text(text.error, 500)
   })

@@ -118,3 +118,11 @@ test('a failed download shows an error toast', async () => {
   })
   assert.deepEqual(JSON.parse(JSON.stringify(calls.toasts)), [['Download failed', { isError: true }]])
 })
+
+test('an action that answers a page to open moves to it', async () => {
+  const { handlers, calls } = load()
+  await handlers['shopnex:done']!({ detail: {} })
+  assert.deepEqual(calls.replaced, [])
+  await handlers['shopnex:done']!({ detail: { open: '/purchase-orders/1' } })
+  assert.equal(new URL(calls.replaced[0]!).pathname, '/purchase-orders/1')
+})

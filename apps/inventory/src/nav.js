@@ -46,6 +46,9 @@ document.addEventListener('click', async (event) => {
   return link.hasAttribute('data-download') ? download(link.href) : open(link.href)
 })
 
+// An action that made something answers the page to open. /shopnex/app.js passes the answer on
+document.addEventListener('shopnex:done', (event) => event.detail?.open && open(event.detail.open))
+
 document.addEventListener('submit', (event) => {
   const form = event.target
   if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-nav')) return

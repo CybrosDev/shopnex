@@ -1,12 +1,14 @@
 import { raw } from 'hono/html'
 import type { PropsWithChildren } from 'hono/jsx'
-import { Banner, Page } from '@shopnex/app/ui'
+import { Banner, Inline, Page, Text } from '@shopnex/app/ui'
 import { text } from '../text'
 
-// Tabs of later parts (purchase-orders, suppliers, reports) are added here when their pages exist
+// The tab of a later part (reports) is added here when its page exists
 const TABS = [
   { id: 'overview', href: '/' },
   { id: 'stock', href: '/stock' },
+  { id: 'purchaseOrders', href: '/purchase-orders' },
+  { id: 'suppliers', href: '/suppliers' },
   { id: 'settings', href: '/settings' },
 ] as const
 export type Tab = (typeof TABS)[number]['id']
@@ -14,6 +16,7 @@ export type Tab = (typeof TABS)[number]['id']
 // What the UI kit has no component for. Its variables, so that both themes work
 const styles = `
 .sx-page a:focus-visible, .inv-scroll:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.sx-nav { flex-wrap: wrap; }
 .sx-nav .sx-nav-tab { text-decoration: none; }
 .inv-scroll { overflow-x: auto; }
 .inv-table { width: 100%; border-collapse: collapse; }
@@ -91,6 +94,20 @@ export const LinkButton = ({ href, children }: PropsWithChildren<{ href: string 
     {children}
   </a>
 )
+
+/** Where the reader is in a list of more than one page. `at`: the address of a page */
+export const Pager = ({ page, pages, at }: { page: number; pages: number; at: (page: number) => string }) =>
+  pages > 1 ? (
+    <nav aria-label={text.stock.pages}>
+      <Inline justify="between">
+        <Text tone="subdued">{text.stock.page(page, pages)}</Text>
+        <Inline>
+          {page > 1 && <LinkButton href={at(page - 1)}>{text.stock.previous}</LinkButton>}
+          {page < pages && <LinkButton href={at(page + 1)}>{text.stock.next}</LinkButton>}
+        </Inline>
+      </Inline>
+    </nav>
+  ) : null
 
 export const NeedName = () => (
   <Banner tone="warning" title={text.needName}>

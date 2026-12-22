@@ -1,18 +1,19 @@
 // What the screens and their actions have in common.
-import { type SQL, and, eq, inArray, sql } from 'drizzle-orm'
+import { type SQL, and, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { ShopnexApp } from '@shopnex/app'
 import { Card, Text } from '@shopnex/app/ui'
-import type { Db, ShopKey } from '../db'
+import type { Db, ShopKey, Tx } from '../db'
 import { InputError } from '../input'
 import type { PushResult } from '../outbox'
-import { type Item, Layout } from '../pages/layout'
+import { type Item, Layout, type Tab } from '../pages/layout'
 import { orderLines, shops, users, variants } from '../schema'
 import { text } from '../text'
 
 export type Deps = { shopnex: ShopnexApp; db: Db; appUrl: string }
 
 const MAX_NOTE = 500
+const PAGE = 50
 export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export const keyOf = ({ instance, shopId }: ShopKey): ShopKey => ({ instance, shopId })
@@ -32,9 +33,9 @@ export function readNote(typed: string): string | undefined {
 }
 
 export const notFound = (c: Context) => c.json({ error: text.notFound }, 404)
-export const notFoundPage = (c: Context) =>
+export const notFoundPage = (c: Context, tab: Tab = 'stock') =>
   c.html(
-    <Layout tab="stock" title={text.title}>
+    <Layout tab={tab} title={text.title}>
       <Card>
         <Text>{text.notFound}</Text>
       </Card>
@@ -83,7 +84,7 @@ export function zoneOf(c: Context): string | undefined {
 }
 
 /** The columns of an item. One known only from a sale has no titles: its order has them, or else its SKU must do */
-export function itemColumns(db: Db) {
+export function itemColumns(db: Db | Tx) {
   const fromLine = (column: typeof orderLines.title | typeof orderLines.variantTitle) =>
     db
       .select({ value: column })
@@ -109,6 +110,25 @@ export function itemColumns(db: Db) {
     liveQuantity: variants.liveQuantity,
     removedAt: variants.removedAt,
   }
+}
+
+/** What staff search for, from the address */
+export const queryOf = (c: Context): string => (c.req.query('q') ?? '').replaceAll('\0', '').trim().slice(0, 200)
+
+/** The items with this in a title or the SKU */
+export function matches({ product, variant }: ReturnType<typeof itemColumns>, q: string): SQL | undefined {
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`
+  return or(ilike(product, like), ilike(variant, like), ilike(variants.sku, like))
+}
+
+/** A whole number from an address, or undefined */
+export const whole = (typed = '') => (/^\d{1,15}$/.test(typed) ? Number(typed) : undefined)
+
+/** The page of a list that the address asks for, or the nearest there is */
+export function pageOf(c: Context, count: number) {
+  const pages = Math.max(1, Math.ceil(count / PAGE))
+  const page = Math.min(Math.max(whole(c.req.query('page')) ?? 1, 1), pages)
+  return { page, pages, limit: PAGE, offset: (page - 1) * PAGE }
 }
 
 /** Gives the item of each of these variants */

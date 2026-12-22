@@ -1,6 +1,6 @@
-import { Badge, Button, Card, Inline, Text, TextField } from '@shopnex/app/ui'
+import { Badge, Button, Card, Text, TextField } from '@shopnex/app/ui'
 import { text } from '../text'
-import { type Item, ItemLink, Layout, LinkButton, Table, number } from './layout'
+import { type Item, ItemLink, Layout, Pager, Table, number } from './layout'
 
 export type StockRow = Item & { liveQuantity: number | null; removedAt: Date | null }
 
@@ -35,17 +35,7 @@ export function StockPage({ rows, q, page, pages }: { rows: StockRow[]; q: strin
             ))}
           </Table>
         )}
-        {pages > 1 && (
-          <nav aria-label={t.pages}>
-            <Inline justify="between">
-              <Text tone="subdued">{t.page(page, pages)}</Text>
-              <Inline>
-                {page > 1 && <LinkButton href={at(page - 1)}>{t.previous}</LinkButton>}
-                {page < pages && <LinkButton href={at(page + 1)}>{t.next}</LinkButton>}
-              </Inline>
-            </Inline>
-          </nav>
-        )}
+        <Pager page={page} pages={pages} at={at} />
       </Card>
     </Layout>
   )

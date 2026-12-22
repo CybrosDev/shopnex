@@ -8,6 +8,7 @@ import {
   bigserial,
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -41,6 +42,9 @@ export const MOVEMENT_TYPES = [
   'unexplained',
 ] as const
 export type MovementType = (typeof MOVEMENT_TYPES)[number]
+
+export const PO_STATUSES = ['draft', 'ordered', 'partly_received', 'received', 'cancelled'] as const
+export type PoStatus = (typeof PO_STATUSES)[number]
 
 const at = (name: string) => timestamp(name, { withTimezone: true, precision: 3, mode: 'date' })
 const money = (name: string) => bigint(name, { mode: 'number' })
@@ -325,4 +329,62 @@ export const drifts = inventory.table(
     otherDifference: integer('other_difference'),
   },
   (t) => [primaryKey({ columns: [t.instance, t.shopId, t.variantId] })],
+)
+
+// Who the shop buys from. `contact` is a business contact that staff typed, never a customer's
+export const suppliers = inventory.table(
+  'suppliers',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    ...key,
+    name: text().notNull(),
+    contact: text(),
+    notes: text(),
+    archivedAt: at('archived_at'),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('suppliers_shop_idx').on(t.instance, t.shopId, t.createdAt)],
+)
+
+export const purchaseOrders = inventory.table(
+  'purchase_orders',
+  {
+    // The `requestId` of the form that made it, so a form sent twice makes one
+    id: uuid().primaryKey(),
+    ...key,
+    number: text().notNull(),
+    supplierId: uuid('supplier_id').notNull(),
+    // As it was then
+    supplierName: text('supplier_name').notNull(),
+    status: text().$type<PoStatus>().notNull().default('draft'),
+    // The shop's when the order was made. The costs of its lines are in it
+    currency: text().notNull(),
+    note: text(),
+    orderedAt: at('ordered_at'),
+    expectedOn: date('expected_on'),
+    createdBy: text('created_by').notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('purchase_orders_number_key').on(t.instance, t.shopId, t.number),
+    index('purchase_orders_shop_idx').on(t.instance, t.shopId, t.createdAt),
+    check('purchase_orders_status_check', sql`${t.status} in (${list(PO_STATUSES)})`),
+  ],
+)
+
+export const purchaseOrderLines = inventory.table(
+  'purchase_order_lines',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    ...key,
+    purchaseOrderId: uuid('purchase_order_id').notNull(),
+    position: integer().notNull(),
+    variantId: text('variant_id').notNull(),
+    title: text().notNull(),
+    sku: text(),
+    quantity: integer().notNull(),
+    unitCostMinor: money('unit_cost_minor').notNull(),
+    received: integer().notNull().default(0),
+  },
+  (t) => [unique('purchase_order_lines_variant_key').on(t.instance, t.shopId, t.purchaseOrderId, t.variantId)],
 )

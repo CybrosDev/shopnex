@@ -1,5 +1,5 @@
 // The list of products and variants, the history of one, and changing its stock.
-import { and, asc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { adjust, checkReason } from '../adjustments'
 import type { Db, ShopKey } from '../db'
@@ -15,21 +15,23 @@ import {
   answer,
   itemColumns,
   keyOf,
+  matches,
   notFound,
   notFoundPage,
+  pageOf,
+  queryOf,
   readForm,
   readNote,
   readShop,
   requireName,
   staffNames,
+  whole,
   zoneOf,
 } from './shared'
 
 const PAGE = 50
 
 const ofShop = (key: ShopKey) => and(eq(variants.instance, key.instance), eq(variants.shopId, key.shopId))
-/** A whole number from an address, or undefined */
-const whole = (typed = '') => (/^\d{1,15}$/.test(typed) ? Number(typed) : undefined)
 
 async function findVariant(db: Db, key: ShopKey, variantId: string) {
   if (variantId.includes('\0')) return undefined
@@ -54,15 +56,10 @@ export function stockRoutes({ shopnex, db }: Deps) {
 
   app.get('/stock', async (c) => {
     const key = keyOf(await shopnex.authenticate(c))
-    const q = (c.req.query('q') ?? '').replaceAll('\0', '').trim().slice(0, 200)
+    const q = queryOf(c)
     const columns = itemColumns(db)
-    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`
-    const where = and(
-      ofShop(key),
-      q ? or(ilike(columns.product, like), ilike(columns.variant, like), ilike(variants.sku, like)) : undefined,
-    )
-    const pages = Math.max(1, Math.ceil((await db.$count(variants, where)) / PAGE))
-    const page = Math.min(Math.max(whole(c.req.query('page')) ?? 1, 1), pages)
+    const where = and(ofShop(key), q ? matches(columns, q) : undefined)
+    const { page, pages, limit, offset } = pageOf(c, await db.$count(variants, where))
     const rows = await db
       .select(columns)
       .from(variants)
@@ -73,8 +70,8 @@ export function stockRoutes({ shopnex, db }: Deps) {
         asc(columns.variant),
         asc(variants.variantId),
       )
-      .limit(PAGE)
-      .offset((page - 1) * PAGE)
+      .limit(limit)
+      .offset(offset)
     return c.html(<StockPage rows={rows} q={q} page={page} pages={pages} />)
   })
 

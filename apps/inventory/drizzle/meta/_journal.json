@@ -15,6 +15,13 @@
       "when": 1797942632048,
       "tag": "0001_hesitant_multiple_man",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797943536360,
+      "tag": "0002_dear_adam_warlock",
+      "breakpoints": true
     }
   ]
 }
