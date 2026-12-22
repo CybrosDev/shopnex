@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { type ShopKey, type Tx, withShop } from '../src/db'
 import { type NewMovement, post } from '../src/ledger'
-import { setUnitCosts, writeOff } from '../src/opening-costs'
+import { carryOver, setUnitCosts, writeOff } from '../src/opening-costs'
 import { type StoreOrder, saveOrder } from '../src/orders'
 import {
   type Filter,
@@ -229,6 +229,65 @@ test('losses: written off removals by that date, never corrections; store edits 
   assert.equal((await stockValue(database.db, key)).removed.units, 0)
 })
 
+const putBack = async (f: Partial<Filter> = {}) => {
+  const { putBackMinor, putBackUnknownUnits, profitAfterLossesMinor } = await sum({ ...all, ...f })
+  return [putBackMinor, putBackUnknownUnits, profitAfterLossesMinor]
+}
+
+test('a unit returned by a customer and sold again costs once, and a recount that is undone costs nothing', async () => {
+  await buy('a', 1, 500)
+  await sell([{ variantId: 'a', quantity: 1 }])
+  await add('a', 1, { type: 'customer_return', inCostMinor: 500 })
+  await sell([{ variantId: 'a', quantity: 1 }])
+  // Sold twice for 1000, and the unit cost 500
+  assert.deepEqual(await putBack(), [500, 0, 1500])
+  assert.equal((await sum()).grossProfitMinor, 1000)
+
+  await buy('b', 10, 5000)
+  await add('b', -10, { type: 'recount' })
+  await add('b', 10, { type: 'recount', inCostMinor: 5000 })
+  assert.deepEqual(await putBack(), [5500, 0, 1500])
+  // Neither a cancelled order nor an edit in the store puts units back
+  const cancelled = await sell([{ variantId: 'b', quantity: 1 }], { cancelledAt: '2026-02-05T00:00:00.000Z' })
+  await add('b', 1, { type: 'sale_returned', orderId: cancelled })
+  await add('b', 1, { type: 'store_edit', inCostMinor: 500 })
+  await add('b', 2, { type: 'found' })
+  assert.deepEqual(await putBack(), [5500, 2, 1500])
+  assert.deepEqual(await putBack({ to: '2026-02-01' }), [0, 0, 1000])
+})
+
+test('found units that a late event explains were never put back', async () => {
+  await buy('a', 1, 500)
+  const reading = await add('a', 5, { type: 'unexplained', isReading: true, inCostMinor: 2500 })
+  assert.deepEqual(await putBack(), [2500, 0, 2500])
+  const correct = (quantity: number) => add('a', quantity, { type: 'correction', correctsId: reading!.id })
+  await correct(-2)
+  assert.deepEqual(await putBack(), [1500, 0, 1500])
+  // Also when they were sold meanwhile, so that the correction takes other units
+  await sell([{ variantId: 'a', quantity: 4 }])
+  await buy('a', 9, 900)
+  await correct(-3)
+  assert.deepEqual((await putBack()).slice(0, 2), [0, 0])
+})
+
+test('stock put back keeps its currency, and is not counted with a cost that was carried over', async () => {
+  await buy('a', 1, 500)
+  await add('a', 4, { type: 'found', inCostMinor: 2000 })
+  await add('a', -2, { type: 'damaged' })
+  await inShop((tx) => tx.update(shops).set({ currency: 'USD' }))
+  // 3 are left, of the found ones. Their cost in the new currency splits them from the one that is gone
+  await inShop((tx) => setUnitCosts(tx, key, [{ sku: 'sku-a', cost: '7.00' }], 'u1'))
+  assert.deepEqual((await putBack()).slice(0, 2), [500, 0])
+  assert.deepEqual((await putBack({ currency: 'USD' })).slice(0, 2), [2100, 0])
+
+  await buy('c', 5, 4000)
+  const gone = await add('c', -5, { type: 'variant_removed', review: 'variant_removed' })
+  await add('b', 5, { type: 'found' })
+  assert.deepEqual((await putBack({ currency: 'USD' })).slice(0, 2), [2100, 5])
+  await inShop((tx) => carryOver(tx, key, gone!.id, 'b', 'u1'))
+  assert.deepEqual((await putBack({ currency: 'USD' })).slice(0, 2), [2100, 0])
+})
+
 test('stock value equals remaining layers; removed variants are apart', async () => {
   const { db } = database
   await buy('a', 10, 1000)
@@ -275,6 +334,7 @@ test('two shops with the same variants and orders stay apart', async () => {
     await sell([{ variantId: 'a', quantity }], { channelId: 'web', ...refund(100) })
     await sell([{ variantId: 'a', quantity }], { cancelledAt: '2026-02-05T00:00:00.000Z' })
     await add('a', -quantity, { type: 'damaged' })
+    await add('a', quantity, { type: 'found', inCostMinor: 100 })
     await add('a', -quantity, { type: 'variant_removed', review: 'variant_removed' })
   }
   const reports = async () => [

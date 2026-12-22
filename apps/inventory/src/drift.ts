@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { type SQL, and, asc, eq, inArray, isNull, like, lte, max, notExists, or, sql } from 'drizzle-orm'
 import type { ShopContext } from '@shopnex/app'
+import { latestUnitCost } from './costing'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { type StoreProduct, applyRemovedVariant, reviewReadings, stopTracking } from './events'
 import { type AdjustReason, balanceAt, balancesAt, postEvent, postReading } from './ledger'
@@ -385,8 +386,10 @@ export async function acceptDrift(
   const { liveQuantity, readAt } = drift
   if ((await differenceNow(tx, key, drift)) === 0) return false
   const { reason: type, note, userId } = input
-  const source = `accepted:${randomUUID()}`
-  const posted = await postReading(tx, key, { variantId, liveQuantity, readAt, type, source, note, userId })
+  const reading = { variantId, liveQuantity, readAt, type, source: `accepted:${randomUUID()}`, note, userId }
+  // Units that come in cost what the last ones did, as in an adjustment
+  const unitCostMinor = await latestUnitCost(tx, key, variantId)
+  const posted = await postReading(tx, key, { ...reading, unitCostMinor })
   await reviewReadings(tx, key, variantId, readAt)
   return posted !== null
 }

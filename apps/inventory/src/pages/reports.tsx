@@ -34,7 +34,9 @@ export const channelOf = ({ channelId, channelName }: { channelId: string | null
 const address = (path: string, { from, to, payment, currency }: Query, more: Record<string, string> = {}) =>
   `${path}?${new URLSearchParams({ from, to, ...(payment && { payment }), ...(currency && { currency }), ...more })}`
 
-/** Gross profit, stock losses and what is left of the profit. Without orders there is no profit to show, only losses */
+export const hasPutBack = (s: Summary): boolean => s.putBackMinor !== 0 || s.putBackUnknownUnits > 0
+
+/** Gross profit, stock losses, what was put back and what is left of the profit. Without orders there is no profit to show, only losses */
 export function ProfitStats({
   summary: s,
   currency,
@@ -69,11 +71,21 @@ export function ProfitStats({
           }
         />
       )}
+      {losses && hasPutBack(s) && (
+        <Stat
+          label={t.putBack}
+          value={
+            <Figure known={s.putBackMinor !== 0} unknownUnits={s.putBackUnknownUnits}>
+              {price(s.putBackMinor, currency)}
+            </Figure>
+          }
+        />
+      )}
       {losses && s.orders > 0 && (
         <Stat
           label={t.afterLosses}
           value={
-            <Figure known={known} unknownUnits={s.unknownUnits + s.lossUnknownUnits}>
+            <Figure known={known} unknownUnits={s.unknownUnits + s.lossUnknownUnits + s.putBackUnknownUnits}>
               {price(s.profitAfterLossesMinor, currency)}
             </Figure>
           }
@@ -125,11 +137,19 @@ function SummaryCard({
         )}
       </div>
       <div>
-        {[t.leftOut, t.beforeInstall, t.unpaidCount, products && t.beforeRefunds].filter(Boolean).map((line) => (
-          <Text tone="subdued" size="small">
-            {line}
-          </Text>
-        ))}
+        {[
+          t.leftOut,
+          t.beforeInstall,
+          t.unpaidCount,
+          products && t.beforeRefunds,
+          losses && hasPutBack(s) && t.putBackHelp,
+        ]
+          .filter(Boolean)
+          .map((line) => (
+            <Text tone="subdued" size="small">
+              {line}
+            </Text>
+          ))}
       </div>
     </Card>
   )

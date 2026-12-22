@@ -317,13 +317,18 @@ export async function receiptsOf(db: Db, key: ShopKey, purchaseOrderId: string):
   return found.map((r) => ({ ...r, lines: lines.filter((l) => l.receiptId === r.id) }))
 }
 
-export type Purchase = { orderId: string; number: string; state: LineState }
+export type Purchase = { orderId: string; number: string; supplier: string; state: LineState }
 
 /** The purchase order of each of these movements, by movement: purchases */
 export async function purchasesOf(db: Db, key: ShopKey, movementIds: string[]): Promise<Map<string, Purchase>> {
   const lines = await readLines(db, key, inArray(receiptLines.movementId, movementIds))
   const found = await db
-    .select({ receiptId: receipts.id, orderId: purchaseOrders.id, number: purchaseOrders.number })
+    .select({
+      receiptId: receipts.id,
+      orderId: purchaseOrders.id,
+      number: purchaseOrders.number,
+      supplier: purchaseOrders.supplierName,
+    })
     .from(receipts)
     .innerJoin(
       purchaseOrders,

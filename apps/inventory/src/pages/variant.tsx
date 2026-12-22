@@ -68,7 +68,7 @@ export function notInStore({ liveAt, purchase }: Explained): string | undefined 
 
 /** What explains a movement, as text */
 export function explain({ type, order, by, note, purchase }: Explained): string | undefined {
-  if (purchase) return [purchase.number, by].filter(Boolean).join(' · ')
+  if (purchase) return [purchase.number, purchase.supplier, by].filter(Boolean).join(' · ')
   if (order) return [t.order(order.number), order.channel].filter(Boolean).join(' · ')
   return [by, note].filter(Boolean).join(': ') || text.explained[type]
 }
@@ -81,7 +81,7 @@ export function details(row: Explained) {
         <a href={`/purchase-orders/${purchase.orderId}`} data-nav>
           {purchase.number}
         </a>
-        {by && ` · ${by}`}
+        {[purchase.supplier, by].filter(Boolean).map((part) => ` · ${part}`)}
       </>
     )
   return explain(row)

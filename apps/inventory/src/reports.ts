@@ -17,6 +17,7 @@ import {
   notInArray,
   sql,
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { currencyOf, reachedStore, splitCost, unitCostOf } from './costing'
 import type { Db, ShopKey } from './db'
 import { removedStock } from './opening-costs'
@@ -25,6 +26,7 @@ import { dayRange, lineRevenue, refundShare } from './profit'
 import { itemColumns } from './routes/shared'
 import {
   type MovementType,
+  costChanges,
   costLayers,
   layerAllocations,
   movements,
@@ -50,9 +52,12 @@ export type Figures = {
 }
 
 const PAID = ['paid', 'partially_refunded', 'refunded']
+/** Units that staff put back, or that were there after all */
+const PUT_BACK: MovementType[] = ['customer_return', 'found', 'recount', 'unexplained']
 const LOSSES: MovementType[] = ['damaged', 'lost', 'internal_use', 'recount', 'unexplained']
 
 type Table =
+  | typeof costChanges
   | typeof costLayers
   | typeof layerAllocations
   | typeof movements
@@ -264,6 +269,63 @@ async function readLosses(db: Db, key: ShopKey, f: Filter) {
   }
 }
 
+/**
+ * What the units cost that were put back in the stock: a loss or a sale took that cost before. Corrections count with the
+ * reading they correct: a late event may explain that its units were there. Not those that got the cost of a removed
+ * variant: that cost never left.
+ */
+async function readPutBack(db: Db, key: ShopKey, f: Filter) {
+  const { start, end } = dayRange(f.from, f.to, f.tz)
+  const reading = alias(movements, 'reading')
+  const ofReading = and(
+    eq(reading.instance, key.instance),
+    eq(reading.shopId, key.shopId),
+    sql`${reading.id} = case when ${movements.type} = 'correction' then ${movements.correctsId} else ${movements.id} end`,
+  )
+  const during = and(
+    ofShop(movements, key),
+    inArray(reading.type, PUT_BACK),
+    gte(reading.recordedAt, start),
+    lt(reading.recordedAt, end),
+  )
+  // ponytail: when the shop's currency changes, units left of a carried layer get a layer that does not know it was carried,
+  // and count once they have a cost in the new currency. Keep `from_movement_id` on the layer if that ever matters
+  const carried = db
+    .select({ one: sql`1` })
+    .from(costChanges)
+    .where(and(ofShop(costChanges, key), eq(costChanges.layerId, costLayers.id), isNotNull(costChanges.fromMovementId)))
+  const inCurrency = sql`coalesce(${costLayers.currency}, ${shops.currency}) = ${f.currency} and not exists (${carried})`
+  const cameIn = await db
+    .select({
+      id: reading.id,
+      units: total(sql`${costLayers.quantity}`),
+      costMinor: total(sql`${costLayers.totalMinor}`, inCurrency),
+      unknownUnits: total(sql`${costLayers.quantity}`, sql`${inCurrency} and ${costLayers.totalMinor} is null`),
+    })
+    .from(movements)
+    .innerJoin(shops, ofShop(shops, key))
+    .innerJoin(reading, ofReading)
+    .innerJoin(costLayers, and(ofShop(costLayers, key), eq(costLayers.movementId, movements.id)))
+    .where(during)
+    .groupBy(reading.id)
+  const takenOut = await db
+    .select({ id: reading.id, units: total(sql`${layerAllocations.quantity}`) })
+    .from(movements)
+    .innerJoin(reading, ofReading)
+    .innerJoin(layerAllocations, and(ofShop(layerAllocations, key), eq(layerAllocations.movementId, movements.id)))
+    .where(and(during, eq(movements.type, 'correction')))
+    .groupBy(reading.id)
+  const gone = new Map(takenOut.map((r) => [r.id, r.units]))
+  let [putBackMinor, putBackUnknownUnits] = [0, 0]
+  for (const { id, units, costMinor, unknownUnits } of cameIn) {
+    // Mostly a correction made the layer smaller. One that took units instead, maybe of other layers, lowers all alike
+    const kept = units === 0 ? 0 : Math.max(0, units - (gone.get(id) ?? 0)) / units
+    putBackMinor += Math.round(costMinor * kept)
+    putBackUnknownUnits += Math.round(unknownUnits * kept)
+  }
+  return { putBackMinor, putBackUnknownUnits }
+}
+
 /** The currencies that there is something to report in */
 export async function currenciesOf(db: Db, key: ShopKey): Promise<string[]> {
   const ofOrders = await db.selectDistinct({ currency: orders.currency }).from(orders).where(counted(db, key))
@@ -279,6 +341,9 @@ export type Summary = Figures & {
   orders: number
   lossesMinor: number
   lossUnknownUnits: number
+  putBackMinor: number
+  putBackUnknownUnits: number
+  /** With what was put back */
   profitAfterLossesMinor: number
   editsMinor: number
   editsUnknownUnits: number
@@ -288,8 +353,10 @@ export type Summary = Figures & {
 export async function summary(db: Db, key: ShopKey, f: Filter, found?: OrderRow[]): Promise<Summary> {
   found ??= await readOrders(db, key, f)
   const losses = await readLosses(db, key, f)
+  const back = await readPutBack(db, key, f)
   const sum = figures(found.map(orderFigures))
-  return { ...sum, ...losses, profitAfterLossesMinor: sum.grossProfitMinor - losses.lossesMinor, orders: found.length }
+  const profitAfterLossesMinor = sum.grossProfitMinor - losses.lossesMinor + back.putBackMinor
+  return { ...sum, ...losses, ...back, profitAfterLossesMinor, orders: found.length }
 }
 
 export type OrderFigures = Figures & {

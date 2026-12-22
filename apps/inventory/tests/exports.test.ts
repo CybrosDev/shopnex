@@ -158,6 +158,7 @@ test('the overview shows figures only when there is data for them', async () => 
   await s.move(-1, { type: 'damaged' })
   const { body } = await s.get('/')
   // 10.00 sold for a cost of 5.00, and as much lost
+  assert.ok(!body.includes(text.reports.putBack))
   for (const shown of ['$40.00', text.reports.grossProfit, '$5.00', '50% margin', '$0.00'])
     assert.ok(body.includes(shown), shown)
 })
@@ -201,14 +202,18 @@ test('another shop’s reports and items stay its own', async () => {
 test('currency and payment are kept between views, and unknown ones fall back', async () => {
   const s = await open()
   await s.sell(1)
+  await s.move(1, { type: 'found', inCostMinor: 700 })
   await s.sell(2, { currency: 'EUR', financialStatus: 'pending' })
   const { body } = await s.get('/reports?payment=unpaid&currency=EUR')
   assert.match(body, /€20\.00/)
   // Losses are not about paid or unpaid orders
+  assert.ok(!body.includes(text.reports.putBack))
   assert.ok(!body.includes(text.reports.losses) && !body.includes(text.reports.afterLosses))
   assert.match(body, /payment=unpaid&amp;currency=EUR&amp;view=movements/)
   const fallback = (await s.get('/reports?payment=x&currency=x&view=x')).body
   assert.match(fallback, /\$10\.00/)
   assert.ok(fallback.includes(text.reports.losses))
+  assert.match(fallback, /Put back in stock<\/span><span class="sx-stat-value">\$7\.00/)
+  assert.ok((await s.get('/')).body.includes(text.reports.putBack))
   assert.doesNotMatch(fallback, /€\d/)
 })

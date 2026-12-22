@@ -4,7 +4,7 @@ import { reasonsFor } from '../adjustments'
 import type { Removed } from '../opening-costs'
 import type { StockValue, Summary } from '../reports'
 import { text } from '../text'
-import { ProfitStats, StockStat } from './reports'
+import { ProfitStats, StockStat, hasPutBack } from './reports'
 import { type Item, ItemLink, Layout, LinkButton, NeedName, formatDate, itemName, price, signed } from './layout'
 
 type Change = {
@@ -42,13 +42,18 @@ export const SHOWN = 50
 /** Only what there is data for: zeros would look like figures */
 function FiguresCard({ currency, stock, last30 }: OverviewFigures) {
   const { orders, lossesMinor, lossUnknownUnits } = last30
-  if (stock.rows.length + orders + lossesMinor + lossUnknownUnits === 0) return null
+  if (stock.rows.length + orders + lossesMinor + lossUnknownUnits === 0 && !hasPutBack(last30)) return null
   return (
     <Card title={t.figures} description={t.figuresHelp}>
       <div class="inv-stats">
         {stock.rows.length > 0 && <StockStat stock={stock} currency={currency} />}
         <ProfitStats summary={last30} currency={currency} />
       </div>
+      {hasPutBack(last30) && (
+        <Text tone="subdued" size="small">
+          {text.reports.putBackHelp}
+        </Text>
+      )}
       <Inline>
         <LinkButton href="/reports">{t.openReports}</LinkButton>
       </Inline>

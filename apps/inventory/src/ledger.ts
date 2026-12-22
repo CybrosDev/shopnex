@@ -132,9 +132,11 @@ export async function postReading(
     note?: string
     userId?: string
     review?: NewMovement['review']
+    /** Of units that the reading brings in, null when unknown */
+    unitCostMinor?: number | null
   },
 ): Promise<Movement | null> {
-  const { liveQuantity, readAt, ...rest } = r
+  const { liveQuantity, readAt, unitCostMinor, ...rest } = r
   if (await recorded(tx, key, r.source)) return null
   const [opening] = await tx
     .select({ liveAt: movements.liveAt })
@@ -146,7 +148,8 @@ export async function postReading(
   const quantity = liveQuantity - (await balanceAt(tx, key, r.variantId, readAt))
   // Also posted when there is no difference: a change that happened before this reading may still arrive, and
   // `offsetLater` must find the reading to know that its number already included it
-  const movement = { ...rest, quantity, liveAt: readAt }
+  const inCostMinor = quantity > 0 && unitCostMinor != null ? unitCostMinor * quantity : undefined
+  const movement = { ...rest, quantity, inCostMinor, liveAt: readAt }
   await offsetLater(tx, key, movement)
   return post(tx, key, { ...movement, isReading: true })
 }

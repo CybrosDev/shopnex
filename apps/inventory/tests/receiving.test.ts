@@ -495,7 +495,7 @@ test('the screens: receive, see why a line was refused, reverse it', async () =>
   const refused = parseCsv(await page('/export/movements.csv')).filter((row) => row.includes(text.variant.refused))
   assert.deepEqual(
     refused.map((row) => row.slice(-3)),
-    [['30', text.variant.refused, 'PO-0001 · Ayesha']],
+    [['30', text.variant.refused, 'PO-0001 · Karachi Textiles · Ayesha']],
   )
 
   for (const id of ['nope', randomUUID()]) assert.equal((await post(`/api/receipt-lines/${id}/reverse`)).status, 404)

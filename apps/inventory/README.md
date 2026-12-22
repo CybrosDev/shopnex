@@ -21,7 +21,10 @@ stop the old container before it starts the new one (a Compose redeploy does).
 
 - Revenue is what the products brought in: without shipping, and without tax. Gross profit is revenue minus refunds and what the
   units cost, first in, first out. Stock losses (damaged, lost, used, unexplained, written off, cancelled without restock) are
-  apart, below it. They are left out when only paid or unpaid orders are shown.
+  apart, below it. Losses and stock put back are left out when only paid or unpaid orders are shown.
+- Units that customers returned, or that were found or counted again, are "Put back in stock". What they cost is added to the
+  profit after losses, as a sale or a loss took it before. Restocked units of cancelled orders are not in it: they lower the
+  cost of the sale itself.
 - Orders count on the day they were placed, also for their refunds. Unpaid orders count, cancelled ones do not. Orders placed
   before the app was installed are never counted: their cost is not known.
 - Product figures are before refunds, because the store does not say which product a refund was for.

@@ -303,6 +303,9 @@ export const text = {
     losses: 'Stock losses',
     afterLosses: 'Profit after losses',
     edits: 'Removed by store edits',
+    putBack: 'Put back in stock',
+    putBackHelp:
+      'Put back in stock: what units cost that customers returned, or that were found or counted again. It is added to the profit, as a sale or a loss took it before.',
     order: 'Order',
     date: 'Date',
     channel: 'Channel',

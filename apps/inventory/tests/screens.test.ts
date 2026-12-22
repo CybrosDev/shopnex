@@ -7,7 +7,18 @@ import { Hono } from 'hono'
 import { buildApp } from '../src/app'
 import { type ShopKey, withShop } from '../src/db'
 import { balance, postEvent, postReading } from '../src/ledger'
-import { drifts, movements, orderLines, orders, outbox, shops, suppliers, users, variants } from '../src/schema'
+import {
+  costLayers,
+  drifts,
+  movements,
+  orderLines,
+  orders,
+  outbox,
+  shops,
+  suppliers,
+  users,
+  variants,
+} from '../src/schema'
 import { setUp } from '../src/sync'
 import { text } from '../src/text'
 import { testDatabase } from './db'
@@ -189,6 +200,21 @@ test('a difference is accepted only as it was shown', async () => {
   assert.equal(await s.ledger(), 10)
   assert.equal((await accept(-3)).status, 200)
   assert.equal(await s.ledger(), 7)
+})
+
+test('units that staff find in a difference cost what the last ones did', async () => {
+  const s = await open()
+  assert.equal((await s.post('/api/costs', { currency: 'USD', [`cost.${V}`]: '5' })).status, 200)
+  await s.differs(13, 3)
+  assert.equal((await s.post(`/api/drifts/${V}/accept`, { difference: '3', reason: 'found' })).status, 200)
+  const layers = await database.db.select().from(costLayers).orderBy(costLayers.seq)
+  assert.deepEqual(
+    layers.map((l) => [l.quantity, l.totalMinor]),
+    [
+      [10, 5000],
+      [3, 1500],
+    ],
+  )
 })
 
 test('a variant without a title is named by its order, then its SKU', async () => {
