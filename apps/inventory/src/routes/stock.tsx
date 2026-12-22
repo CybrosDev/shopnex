@@ -1,8 +1,8 @@
 // The list of products and variants, the history of one, and changing its stock.
-import { and, asc, desc, eq, getTableColumns, gt, inArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, gt, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { adjust, checkReason } from '../adjustments'
-import { currencyOf, lacksCost, latestUnitCost, reachedStore } from '../costing'
+import { currencyOf, latestUnitCost, reachedStore } from '../costing'
 import type { Db, ShopKey } from '../db'
 import { InputError, parseQuantity } from '../input'
 import { type Movement, history } from '../ledger'
@@ -56,22 +56,15 @@ async function ordersOf(db: Db, key: ShopKey, rows: Movement[]) {
   return new Map(found.map((o) => [o.id, o]))
 }
 
-/** The layers that have units left, or no cost yet, the oldest first */
-const openLayers = (db: Db, key: ShopKey, variantId: string, currency: string | null) =>
-  db
-    .select()
-    .from(costLayers)
-    .where(
-      and(
-        eq(costLayers.instance, key.instance),
-        eq(costLayers.shopId, key.shopId),
-        eq(costLayers.variantId, variantId),
-        or(gt(costLayers.remaining, 0), lacksCost(currency)),
-        reachedStore,
-      ),
-    )
-    .orderBy(asc(costLayers.receivedAt), asc(costLayers.seq), asc(costLayers.part))
-    .limit(SHOWN)
+/** What units that came in together cost, also when all were sold: a cost can still be corrected then */
+const layersOf = (key: ShopKey, variantId: string) =>
+  and(
+    eq(costLayers.instance, key.instance),
+    eq(costLayers.shopId, key.shopId),
+    eq(costLayers.variantId, variantId),
+    gt(costLayers.quantity, 0),
+    reachedStore,
+  )
 
 const changesOf = (db: Db, key: ShopKey, variantId: string) =>
   db
@@ -131,6 +124,8 @@ export function stockRoutes({ shopnex, db }: Deps) {
     // A reversal is of the purchase that it corrects
     const purchaseOf = (m: Movement) => (m.type === 'purchase_reversed' ? m.correctsId : m.type === 'purchase' && m.id)
     const currency = await currencyOf(db, key)
+    const ofItem = layersOf(key, item.variantId)
+    const costs = pageOf(c, await db.$count(costLayers, ofItem), 'costs')
     const [shop, names, byId, purchases, waiting, layers, changes, lastCostMinor] = await Promise.all([
       readShop(db, key),
       staffNames(db, key),
@@ -152,7 +147,13 @@ export function stockRoutes({ shopnex, db }: Deps) {
           ),
         )
         .orderBy(asc(outbox.createdAt)),
-      openLayers(db, key, item.variantId, currency),
+      db
+        .select()
+        .from(costLayers)
+        .where(ofItem)
+        .orderBy(desc(costLayers.receivedAt), desc(costLayers.seq), desc(costLayers.part))
+        .limit(costs.limit)
+        .offset(costs.offset),
       changesOf(db, key, item.variantId),
       latestUnitCost(db, key, item.variantId),
     ])
@@ -170,6 +171,8 @@ export function stockRoutes({ shopnex, db }: Deps) {
         })}
         waiting={waiting.map((c) => ({ delta: c.delta, name: changeName(c) }))}
         layers={layers}
+        layerPage={costs.page}
+        layerPages={costs.pages}
         changes={changes.map((change) => ({ ...change, by: names.get(change.userId) }))}
         currency={currency}
         lastCostMinor={lastCostMinor}

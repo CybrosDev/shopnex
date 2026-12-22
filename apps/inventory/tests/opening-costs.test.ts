@@ -173,7 +173,7 @@ test('importing twice changes nothing the second time', async () => {
   const s = await ready({ a: 'A' })
   await s.add('a', 10)
   assert.equal((await s.import(['A', '5'])).updated, 1)
-  assert.deepEqual(await s.import(['A', '9']), { updated: 0, problems: [] })
+  assert.deepEqual(await s.import(['A', '9']), { updated: 0, totalMinor: 0, problems: [] })
   assert.deepEqual(await s.layers('a'), [[10, 10, 50, 50, 'PKR']])
   assert.equal(await database.db.$count(costChanges), 1)
 })
@@ -284,7 +284,7 @@ test('a removed variant whose cost is unknown has nothing to carry until it is e
   await s.add('new', 3)
   const id = await s.remove('old')
   const carry = () => s.post(`/api/movements/${id}/carry/new`)
-  assert.equal((await carry()).error, text.review.nothingToCarry)
+  assert.equal((await carry()).error, text.review.enterFirst)
   const [layer] = await s.layersOf('old')
   assert.ok((await s.page('/stock/old')).includes(`/api/layers/${layer!.id}/cost`))
   assert.equal((await s.post(`/api/layers/${layer!.id}/cost`, { unitCost: '7', currency: 'PKR' })).status, 200)
@@ -336,7 +336,10 @@ test('the costs page: by hand, by file, and a template of what is left', async (
   assert.equal((await s.post('/api/costs', { currency: 'PKR' })).error, text.costs.nothing)
   const bad = await s.post('/api/costs', { currency: 'PKR', 'cost.a': '5', 'cost.c': 'abc' })
   assert.deepEqual([bad.status, bad.error], [400, `Shirt / c: ${text.input.price}`])
-  assert.equal((await s.post('/api/costs', { currency: 'PKR', 'cost.a': '5' })).message, text.costs.saved(1))
+  assert.equal(
+    (await s.post('/api/costs', { currency: 'PKR', 'cost.a': '5' })).message,
+    'Saved the cost of 1 item, PKR\u00a050 in all. Shirt / a: PKR\u00a05',
+  )
   assert.deepEqual(await s.layers('a'), [[10, 10, 50, 50, 'PKR']])
 
   const template = parseCsv(await s.page('/costs/template.csv'))
@@ -389,4 +392,79 @@ test('stock added by an adjustment takes the latest cost, or the one that staff 
   })
   const taken = and(eq(movements.type, 'found'), eq(movements.variantId, V))
   assert.equal(await database.db.$count(movements, taken), 4)
+})
+
+test('a sold-out cost can be corrected, and what is left to carry has the corrected cost', async () => {
+  const s = await ready({ old: 'A', new: 'B' })
+  await s.add('old', 10, { type: 'purchase', inCostMinor: 1000 })
+  await s.add('new', 5)
+  const id = await s.remove('old')
+  const carry = () => s.post(`/api/movements/${id}/carry/new`)
+  assert.equal((await carry()).message, text.review.carried(5))
+  // Nothing of it is in stock, but its page still has it
+  const [layer] = await s.layersOf('old')
+  assert.ok((await s.page('/stock/old')).includes(`/api/layers/${layer!.id}/cost`))
+  const freight = { unitCost: '40', currency: 'PKR', reason: 'typo' }
+  assert.equal((await s.post(`/api/layers/${layer!.id}/cost`, freight)).status, 200)
+  await s.add('new', 5)
+  assert.equal((await carry()).message, text.review.carried(5))
+  assert.deepEqual(await s.layers('new'), [
+    [5, 5, 500, 500, 'PKR'],
+    [5, 5, 200, 200, 'PKR'],
+  ])
+  assert.deepEqual(await s.resolution(id), ['carried', userId])
+
+  // More than a page of sold-out layers: the newest is on the first page
+  for (let i = 0; i < 51; i++) await s.add('new', 1, { type: 'purchase', inCostMinor: 1000 + i })
+  const [first, second] = [await s.page('/stock/new'), await s.page('/stock/new?costs=2')]
+  assert.ok(/PKR\s1,050/.test(first) && !/PKR\s1,000/.test(first))
+  assert.ok(/PKR\s1,000/.test(second) && !/PKR\s1,050/.test(second))
+})
+
+test('units whose cost can still be entered keep the others from being carried', async () => {
+  const s = await ready({ old: 'A', new: 'B' })
+  await s.add('old', 3, { type: 'purchase', inCostMinor: 300 })
+  await s.add('old', 7)
+  await s.add('new', 10)
+  const id = await s.remove('old')
+  const carry = () => s.post(`/api/movements/${id}/carry/new`)
+  assert.equal((await carry()).error, text.review.enterFirst)
+  const unknown = (await s.layersOf('old'))[1]!
+  await s.post(`/api/layers/${unknown.id}/cost`, { unitCost: '10', currency: 'PKR' })
+  assert.equal((await carry()).status, 200)
+  assert.deepEqual(await s.layers('new'), [[10, 10, 370, 370, 'PKR']])
+})
+
+test('layers that are split twice keep an order of their own', async () => {
+  const s = await ready({ old: 'A', new: 'B' })
+  await s.add('new', 10, { type: 'purchase', inCostMinor: 1000 })
+  await s.add('new', -2)
+  await s.useCurrency('USD')
+  await s.add('old', 5, { type: 'purchase', inCostMinor: 500 })
+  const id = await s.remove('old')
+  assert.deepEqual(await s.inShop((tx) => carryOver(tx, s.key, id, 'new', userId)), { units: 5 })
+  assert.deepEqual(
+    (await s.layersOf('new')).map((l) => [l.part, l.quantity, l.currency]),
+    [
+      [0, 2, 'PKR'],
+      [1, 5, 'USD'],
+      [2, 3, 'PKR'],
+    ],
+  )
+})
+
+test('a price that can mean two amounts is not guessed, and what was understood is shown', async () => {
+  const s = await ready({ a: 'A', b: 'B', c: 'C' }, 'OMR')
+  for (const id of ['a', 'b', 'c']) await s.add(id, 10)
+  const send = (csv: string) => s.post('/api/costs/import', { csv })
+  const unclear = await send('SKU;Cost\nA;1,250\nB;1.250\nC;1250.000')
+  assert.deepEqual(unclear.problems, [
+    text.costs.problem(2, text.costs.unclear('1,250')),
+    text.costs.problem(3, text.costs.unclear('1.250')),
+  ])
+  assert.match(unclear.message!, /1 item, OMR\s12,500\.000 in all/)
+  // With commas between the columns, a point can only be a decimal one
+  assert.match((await send('SKU,Cost\nA,"1,250"\nB,1.250')).message!, /2 items, OMR\s12,512\.500 in all/)
+  await s.add('a', 1)
+  assert.match((await s.post('/api/costs', { currency: 'OMR', 'cost.a': '1.5' })).message!, /Shirt \/ a: OMR\s1\.500/)
 })

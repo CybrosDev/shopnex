@@ -245,7 +245,7 @@ export const text = {
     older: 'Older changes',
     newest: 'Newest changes',
     costs: 'What the stock cost',
-    costsHelp: 'Units that came in together, oldest first. Sales use up the oldest units first.',
+    costsHelp: 'Units that came in together, newest first. Sales use up the oldest units first.',
     cameIn: 'Came in',
     received: 'Units received',
     left: 'Units left',
@@ -255,11 +255,9 @@ export const text = {
     correctCost: 'Correct the cost',
     saveCost: 'Save cost',
     alsoSold: 'Also changes the cost of the units that were already sold from these.',
-    leftOnly: (n: number) =>
-      `For the ${units(n)} left. Units sold before your store changed its currency keep their cost.`,
+    leftOnly: (n: number) => `Only for the ${units(n)} left. Units that were already sold keep their old cost.`,
     reason: 'Reason',
     reasonOptional: 'Reason (optional)',
-    firstLayers: (n: number) => `Only the oldest ${n} are shown.`,
     changes: 'Cost changes',
     lastChanges: (n: number) => `Only the last ${n} are shown.`,
     units: 'Units',
@@ -341,7 +339,9 @@ export const text = {
     carried: (n: number) => `The cost of ${units(n)} was carried over`,
     noTarget: 'This item has no units without a cost, so nothing was carried over. If its stock is new, wait a moment.',
     nothingToCarry:
-      "The cost of these units is not known in your store's currency, so there is nothing to carry over. Enter it on the page of the removed item, or write the units off.",
+      'The cost of these units is in another currency than your store has now, so it cannot be carried over. Write the units off.',
+    enterFirst:
+      'Some of these units have no cost yet. Enter it on the page of the removed item first, or write the units off.',
     writtenOff: 'Written off',
     changed: (difference: number) =>
       difference === 0
@@ -362,7 +362,8 @@ export const text = {
     paste: 'Or paste it here',
     submitImport: 'Import costs',
     byHand: 'By hand',
-    byHandHelp: 'What one unit cost you. Leave an item empty when you do not know. Units already sold are included.',
+    byHandHelp:
+      'What one unit cost you. Leave an item empty when you do not know. Units already sold are included, but not those with a cost in an earlier currency.',
     units: 'Units without a cost',
     save: 'Save costs',
     columns: {
@@ -374,13 +375,15 @@ export const text = {
     entered: 'Cost entered',
     imported: 'Imported',
     carriedFrom: (item: string) => `Carried over from ${item}`,
-    saved: (items: number) => `Saved the cost of ${items.toLocaleString('en-US')} ${items === 1 ? 'item' : 'items'}`,
+    saved: (total: string, costs: string[]) =>
+      `Saved the cost of ${costs.length.toLocaleString('en-US')} ${costs.length === 1 ? 'item' : 'items'}, ${total} in all. ${costs.slice(0, 5).join(', ')}${costs.length > 5 ? '…' : ''}`,
+    allHaveOne: 'No costs were saved: these items have one already. Reload the page.',
     savedAs: (cost: string) => `Saved: ${cost} each`,
-    importResult: (saved: number, problems: number) =>
+    importResult: (saved: number, total: string, problems: number) =>
       [
         saved === 0
           ? 'No costs were saved: every other item has one already.'
-          : `Saved the cost of ${saved.toLocaleString('en-US')} ${saved === 1 ? 'item' : 'items'}.`,
+          : `Saved the cost of ${saved.toLocaleString('en-US')} ${saved === 1 ? 'item' : 'items'}, ${total} in all.`,
         problems > 0 && `${problems.toLocaleString('en-US')} ${problems === 1 ? 'row was' : 'rows were'} not used.`,
       ]
         .filter(Boolean)
@@ -393,6 +396,11 @@ export const text = {
     skuTwice: (sku: string) => `The SKU ${sku} is in the file more than once. Leave one row.`,
     noCost: 'The cost is missing.',
     tooManyColumns: 'There are more columns than in the header. Put a cost with a comma in quotes, such as "1,250".',
+    /** `typed`: such as 1,250 or 1.250, in a currency with three decimals */
+    unclear: (typed: string) => {
+      const [whole, decimal] = [typed.replace(/[.,]/, ''), typed.replace(',', '.')]
+      return `${typed} can mean ${whole} or ${decimal}. If it is ${whole}, write it without a mark. If it is ${decimal}, enter it by hand below, or save the file with commas between the columns.`
+    },
     header: 'The first row must name the columns, with SKU and Unit cost among them.',
     tooLarge: 'The file is larger than 1 MB. Import it in parts.',
     nothing: 'Enter the cost of at least one item.',

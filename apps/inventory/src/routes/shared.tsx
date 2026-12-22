@@ -172,10 +172,10 @@ export async function searchItems(db: Db, key: ShopKey, q: string, limit: number
 /** A whole number from an address, or undefined */
 export const whole = (typed = '') => (/^\d{1,15}$/.test(typed) ? Number(typed) : undefined)
 
-/** The page of a list that the address asks for, or the nearest there is */
-export function pageOf(c: Context, count: number) {
+/** The page of a list that the address asks for, under `name`, or the nearest there is */
+export function pageOf(c: Context, count: number, name = 'page') {
   const pages = Math.max(1, Math.ceil(count / PAGE))
-  const page = Math.min(Math.max(whole(c.req.query('page')) ?? 1, 1), pages)
+  const page = Math.min(Math.max(whole(c.req.query(name)) ?? 1, 1), pages)
   return { page, pages, limit: PAGE, offset: (page - 1) * PAGE }
 }
 

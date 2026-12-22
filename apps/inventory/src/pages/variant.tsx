@@ -24,6 +24,7 @@ import {
   Layout,
   LinkButton,
   NeedName,
+  Pager,
   Table,
   formatDate,
   itemName,
@@ -45,7 +46,7 @@ export type CostChange = typeof costChanges.$inferSelect & { by?: string }
 
 const t = text.variant
 
-/** The most cost layers and cost changes on the page */
+/** The most cost changes on the page */
 export const SHOWN = 50
 
 const typed = (minor: number | null, currency: string) =>
@@ -133,11 +134,13 @@ function LayerRow({
   const unitMinor = unitCostOf(layer)
   const other = currency !== null && layer.currency !== null && layer.currency !== currency
   const known = unitMinor !== null && !other
+  // In another currency the cost of units that are gone stays as it is
+  const settled = other && layer.remaining === 0
   return (
     <tr>
       <th scope="row">
         <span class="inv-date">{formatDate(layer.receivedAt, zone)}</span>
-        {currency && named && (
+        {currency && named && !settled && (
           <>
             <Inline>
               <Button variant="plain" toggles={`layer-${layer.id}`}>
@@ -171,8 +174,10 @@ function LayerRow({
       <td class="inv-num">{number(layer.quantity)}</td>
       <td class="inv-num">{number(layer.remaining)}</td>
       <td class="inv-num">
-        {known ? price(unitMinor, layer.currency ?? currency ?? 'USD') : text.costs.unknown}
-        {other && unitMinor !== null && (
+        {unitMinor !== null && (known || settled)
+          ? price(unitMinor, layer.currency ?? currency ?? 'USD')
+          : text.costs.unknown}
+        {other && !settled && unitMinor !== null && (
           <Text tone="subdued" size="small">
             {t.before(price(unitMinor, layer.currency!))}
           </Text>
@@ -193,6 +198,8 @@ export function VariantPage({
   rows,
   waiting,
   layers,
+  layerPage,
+  layerPages,
   changes,
   currency,
   lastCostMinor,
@@ -206,7 +213,10 @@ export function VariantPage({
   rows: HistoryRow[]
   /** Changes that the store has not answered yet */
   waiting: { delta: number; name: string }[]
+  /** A page of them, the newest first */
   layers: Layer[]
+  layerPage: number
+  layerPages: number
   changes: CostChange[]
   /** The shop's, null when it is not known yet */
   currency: string | null
@@ -296,7 +306,7 @@ export function VariantPage({
               <LayerRow layer={layer} currency={currency} named={named} zone={zone} />
             ))}
           </Table>
-          {layers.length === SHOWN && <Text tone="subdued">{t.firstLayers(SHOWN)}</Text>}
+          <Pager page={layerPage} pages={layerPages} at={(n) => `${here}?costs=${n}`} />
         </Card>
       )}
       {changes.length > 0 && (

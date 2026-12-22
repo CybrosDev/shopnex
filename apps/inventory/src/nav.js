@@ -63,6 +63,8 @@ document.addEventListener('change', async (event) => {
     return fail('fileTooLarge')
   }
   input.form.querySelector('textarea').value = await file.text()
+  // Choosing the same file again, corrected, is a change only when none is chosen now
+  input.value = ''
 })
 
 document.addEventListener('submit', (event) => {

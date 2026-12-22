@@ -1,7 +1,8 @@
 // Stock changes that the app asks of the store. A change is stored first and sent afterwards, outside any transaction,
 // so a crash or a lost answer loses nothing: it is sent again under the same id, which the store applies only once. The
 // ledger hears of it when the store has said yes, in its answer or by its webhook, in the transaction that marks the change
-// as done. The store knows only the last 500 ids, so a change without an answer goes before all others.
+// as done. The store knows only the last 500 ids, so a change without an answer goes before all others. The others wait for
+// it, but not for ever: from its 10th attempt on they follow it.
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, gt, isNull, lte } from 'drizzle-orm'
 import type { ShopContext } from '@shopnex/app'
@@ -38,6 +39,8 @@ export function refusalText(kind: Kind, refusal: Refusal): string {
 }
 
 const RETRY_SECONDS = [5, 30, 120, 600]
+/** From this attempt on, a change without an answer no longer holds back the others */
+const PATIENCE = 10
 const NO_VARIANT = '00000000-0000-0000-0000-000000000000'
 
 export const ofRow = (key: ShopKey, id: string) =>
@@ -197,12 +200,12 @@ function inTurn<T>(key: ShopKey, job: () => Promise<T>): Promise<T> {
 
 /**
  * Sends a stored change now, and records the answer. One that was answered before is not sent again. Changes sent before
- * without an answer go first, due or not, and hold this one back while they have none: see the top of this file.
+ * without an answer go first, due or not, and can hold this one back while they have none: see the top of this file.
  */
 export const push = (db: Db, shop: ShopContext, id: string, now = new Date()): Promise<PushResult> =>
   inTurn(shop, async () => {
     const unanswered = await db
-      .select({ id: outbox.id })
+      .select({ id: outbox.id, attempts: outbox.attempts })
       .from(outbox)
       .where(
         and(
@@ -216,7 +219,7 @@ export const push = (db: Db, shop: ShopContext, id: string, now = new Date()): P
     for (const earlier of unanswered) {
       const result = await sendRow(db, shop, earlier.id, now)
       if (earlier.id === id) return result
-      if (result.status === 'pending') return { status: 'pending' }
+      if (result.status === 'pending' && earlier.attempts + 1 < PATIENCE) return { status: 'pending' }
     }
     return sendRow(db, shop, id, now)
   })
@@ -294,7 +297,7 @@ export async function pushDue(
           const { status } = await push(db, shop, id, now)
           if (status === 'done') done++
           // The store is probably down: the others stay due, for the next run
-          if (status === 'pending') break
+          if (status === 'pending' && attempts + 1 < PATIENCE) break
         } catch (error) {
           log.error({ err: error, ...key, id }, 'Stock change failed, it will be tried again')
           await postpone(db, key, { id, attempts }, now)

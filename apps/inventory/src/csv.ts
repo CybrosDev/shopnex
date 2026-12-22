@@ -1,7 +1,7 @@
 // Tables as text, for spreadsheets.
 
 /** The delimiter that the first row has most of, outside quotes. A table copied from a spreadsheet has tabs */
-function delimiterOf(csv: string): string {
+export function delimiterOf(csv: string): string {
   const header = /^(?:"[^"]*"|[^"\r\n])*/.exec(csv)![0].replace(/"[^"]*"/g, '')
   const count = (delimiter: string) => header.split(delimiter).length
   return [',', ';', '\t'].reduce((best, next) => (count(next) > count(best) ? next : best))

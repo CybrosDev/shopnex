@@ -494,6 +494,11 @@ export async function splitLayer(of: InShop, layer: Layer, units: number): Promi
   const { tx, key } = of
   const id = randomUUID()
   await makeRoom(tx, key, [layer.id])
+  // Making room, here or for an earlier split, may have moved it since `layer` was read
+  const [now] = await tx
+    .select({ part: costLayers.part })
+    .from(costLayers)
+    .where(and(ofShop(costLayers, key), eq(costLayers.id, layer.id)))
   const totals = layer.totalMinor === null ? null : splitCost(layer.totalMinor, [units, layer.quantity - units])
   const taken = await tx
     .select()
@@ -518,7 +523,7 @@ export async function splitLayer(of: InShop, layer: Layer, units: number): Promi
   const rest = {
     ...layer,
     id,
-    part: layer.part + 1,
+    part: now!.part + 1,
     quantity: layer.quantity - units,
     remaining: layer.remaining - room,
     totalMinor: totals && totals[1]!,
@@ -531,15 +536,16 @@ export async function splitLayer(of: InShop, layer: Layer, units: number): Promi
 
 /**
  * Enters what a unit of each of these layers cost, in the shop's currency, and logs it. What was sold from them changes too,
- * unless it was sold in another currency. A few queries, however many layers. Each must have units to cost.
+ * unless the layer had a cost in another currency. A few queries, however many layers. Each must have units to cost.
+ * Returns the total cost of all their units.
  */
 export async function priceLayers(
   tx: Tx,
   key: ShopKey,
   costs: { layer: Layer; unitMinor: number }[],
   by: { userId: string; reason: string },
-): Promise<void> {
-  if (costs.length === 0) return
+): Promise<number> {
+  if (costs.length === 0) return 0
   if (costs.some((c) => !Number.isSafeInteger(c.unitMinor * c.layer.quantity))) throw new InputError(text.input.price)
   const currency = await currencyOf(tx, key)
   const layers = await leaveSold(
@@ -564,6 +570,7 @@ export async function priceLayers(
     update ${costLayers} l set total_minor = v.unit * l.quantity, remaining_minor = v.unit * l.remaining,
       currency = coalesce(${currency}::text, l.currency)
     from ${rows} where ${ours}`)
+  return costs.reduce((sum, c, i) => sum + c.unitMinor * layers[i]!.quantity, 0)
 }
 
 /** Enters or corrects what a unit of one layer cost. See `priceLayers`. Throws an InputError when it has no units to cost */

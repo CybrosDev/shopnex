@@ -244,6 +244,28 @@ test('restore gives back the overwritten units; keep only closes the review', as
   assert.equal(requests(store), sent)
 })
 
+test('a change that the store never answers holds the others back for 10 attempts', async () => {
+  const store = await ready()
+  const { admin } = store.shop
+  const real = admin.fetch
+  const stuck = randomUUID()
+  admin.fetch = async (path, init) =>
+    String(init?.body).includes(stuck) ? Response.json({}, { status: 500 }) : real(path, init)
+  await damage(store, -1, stuck)
+  const second = randomUUID()
+  for (let attempts = 2; attempts < 10; attempts++)
+    assert.deepEqual(await damage(store, -2, second), { status: 'pending' })
+  assert.equal(store.stockOf(V), 10)
+  assert.deepEqual(await damage(store, -2, second), { status: 'done' })
+  // The timer goes on after it too
+  store.hooks.failNext('before')
+  assert.equal((await damage(store, -3)).status, 'pending')
+  assert.equal(await pushDue(database.db, async () => store.shop, later(60)), 1)
+  assert.deepEqual([store.stockOf(V), await store.ledger()], [5, 5])
+  const [row] = await database.db.select().from(outbox).where(eq(outbox.id, stuck))
+  assert.equal(row!.status, 'pending')
+})
+
 test('a wrong sign or an unknown reason is refused before anything is stored', async () => {
   const store = await ready()
   for (const [reason, quantity] of [

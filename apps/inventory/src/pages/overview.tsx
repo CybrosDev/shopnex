@@ -94,7 +94,8 @@ function RemovedReview({
       <Text tone="subdued" size="small">
         {formatDate(r.at, zone)}
       </Text>
-      {named && r.known > 0 && (
+      {r.toEnter > 0 && <Text>{text.review.enterFirst}</Text>}
+      {named && r.known > 0 && r.toEnter === 0 && (
         <form action="/" data-nav class="inv-search" role="search">
           <input type="hidden" name="carry" value={r.id} />
           <TextField label={t.carrySearch} name="q" value={q} />
