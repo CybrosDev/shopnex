@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict'
-import { after, before, beforeEach, test } from 'node:test'
+import { after, afterEach, before, beforeEach, test } from 'node:test'
 import { asc, eq } from 'drizzle-orm'
 import { WAIT_MS, costAll, costVariant, latestUnitCost, setLayerCost, splitCost } from '../src/costing'
 import { type ShopKey, type Tx, withShop } from '../src/db'
-import { type NewMovement, post, postEvent, postReading } from '../src/ledger'
+import { type NewMovement, balance, post, postEvent, postReading } from '../src/ledger'
 import { type StoreOrder, linkOrders, saveOrder } from '../src/orders'
 import { costChanges, costLayers, layerAllocations, movements, shops } from '../src/schema'
-import { testDatabase } from './db'
+import { costingFailures, testDatabase } from './db'
 import { order } from './fake-shop'
 
 let database: Awaited<ReturnType<typeof testDatabase>>
 before(async () => void (database = await testDatabase()))
 beforeEach(() => database.reset())
+const failures = costingFailures()
+afterEach(() => assert.deepEqual(failures(), []))
 after(() => database.close())
 
 const key: ShopKey = { instance: 'https://shop.example.com', shopId: 'default' }
@@ -145,6 +147,46 @@ test('a return waits for its order, with all that comes after it, for 10 minutes
   ])
 })
 
+test('a return that comes before its sale leaves no cost behind', async () => {
+  await buy(10, 1000)
+  await giveBack(2, 'o1')
+  const sale = await sell(2, 'o1')
+  assert.deepEqual(await layers(), [[10, 1000]])
+  assert.deepEqual(await taken(sale), [])
+
+  // This sale never comes
+  await giveBack(1, 'o2')
+  await cost()
+  assert.deepEqual(await layers(), [[10, 1000]])
+  await cost(new Date(Date.now() + WAIT_MS + 1000))
+  assert.deepEqual(await layers(), [
+    [10, 1000],
+    [1, null],
+  ])
+})
+
+test('a sale that changes order after a return leaves its cost with the right one', async () => {
+  await buy(10, 1000)
+  const move = (movement: { id: string } | null, orderId: string) =>
+    database.db.update(movements).set({ orderId }).where(eq(movements.id, movement!.id))
+  // Taken for the sale of order b, which was cancelled
+  const first = await sell(2, 'b')
+  await giveBack(2, 'b')
+  const second = await sell(2)
+  await move(first, 'a')
+  await move(second, 'b')
+  await cost()
+  assert.deepEqual([await taken(first), await taken(second)], [[[2, 200]], []])
+
+  // The same, but the right sale is not costed yet when the order changes
+  const third = await sell(3, 'd')
+  await giveBack(3, 'd')
+  await move(third, 'c')
+  const fourth = await sell(3, 'd')
+  assert.deepEqual([await taken(third), await taken(fourth)], [[[3, 300]], []])
+  assert.deepEqual(await layers(), [[5, 500]])
+})
+
 test('linking a return to its order costs it', async () => {
   await buy(5, 500)
   const placed = order({ id: 'o1', createdAt: t(100).toISOString(), items: [{ id: 'l1', variantId, quantity: 2 }] })
@@ -187,8 +229,8 @@ test('a corrected cost changes past sales and is logged', async () => {
 
 const reading = (liveQuantity: number, at: Date, type: NewMovement['type']) =>
   inShop((tx) => postReading(tx, key, { variantId, liveQuantity, readAt: at, type, source: `test:${++next}` }))
-const late = (quantity: number, at: Date) =>
-  inShop((tx) => postEvent(tx, key, { variantId, quantity, type: 'sale', source: `test:${++next}`, liveAt: at }))
+const late = (quantity: number, at: Date, type: NewMovement['type'] = 'sale', orderId?: string) =>
+  inShop((tx) => postEvent(tx, key, { variantId, quantity, type, source: `test:${++next}`, liveAt: at, orderId }))
 
 test('a late event before the opening keeps the opening’s unit cost', async () => {
   await reading(8, t(10), 'opening')
@@ -242,6 +284,40 @@ test('corrections of a reading that removed stock or found no difference', async
   ])
 })
 
+test('opposite corrections of one reading cancel out', async () => {
+  await buy(10, 1000)
+  const base = next
+  const edit = await reading(9, t(base + 1000), 'store_edit')
+  await late(-2, t(base + 100), 'sale', 'o1')
+  await late(2, t(base + 200), 'sale_returned', 'o1')
+  assert.equal(await costOf(edit), 100)
+  assert.deepEqual(await layers(), [
+    [9, 900],
+    [0, null],
+  ])
+
+  await reading(9, t(base + 3000), 'recount')
+  await late(-1, t(base + 2000), 'sale', 'o2')
+  await late(1, t(base + 2100), 'sale_returned', 'o2')
+  assert.deepEqual(await layers(), [
+    [9, 900],
+    [0, null],
+    [0, null],
+  ])
+})
+
+test('an opening corrected to nothing and back has its cost again', async () => {
+  await reading(5, t(10), 'opening')
+  const [id] = await layerIds()
+  await inShop((tx) => setLayerCost(tx, key, id!, 500, by))
+  await late(5, t(5), 'found')
+  await late(-5, t(6))
+  assert.deepEqual(await layers(), [
+    [0, null],
+    [5, 500],
+  ])
+})
+
 test('a removed variant’s units keep their cost on that movement', async () => {
   await buy(10, 1000)
   await sell(3)
@@ -268,6 +344,7 @@ test('the latest unit cost is of the newest layer with a cost in the shop’s cu
   await buy(10, 5000)
   await buy(10, 6000)
   await buy(10, null)
+  await add({ quantity: 1, inCostMinor: 700, currency: 'EUR' })
   assert.equal(await latest(), 600)
   await inShop((tx) => tx.update(shops).set({ currency: 'USD' }))
   assert.equal(await latest(), null)
@@ -311,4 +388,15 @@ test('a variant that cannot be costed does not keep the others from it', async (
     .values({ ...key, variantId: 'v0', locationId, movementId, quantity: 5, remaining: 5, receivedAt: t(0), seq })
   await costAll(database.db)
   assert.deepEqual(await layers(), [[10, null]])
+  assert.equal(failures()[0], 'v0')
+
+  // Nor from being recorded: only its costs wait
+  const sale = await add({ quantity: -2, type: 'sale', variantId: 'v0' })
+  assert.equal(await inShop((tx) => balance(tx, key, 'v0')), 3)
+  assert.deepEqual(await taken(sale), [])
+  await inShop((tx) => linkOrders(tx, key, ['v0']))
+  assert.equal(failures().length, 4)
+  await database.db.delete(costLayers).where(eq(costLayers.movementId, movementId))
+  await costAll(database.db)
+  assert.deepEqual(await taken(sale), [[2, null]])
 })

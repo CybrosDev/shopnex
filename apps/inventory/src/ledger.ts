@@ -3,7 +3,7 @@
 // difference that made the ledger agree at that moment, so it already includes everything that happened before it, also
 // what this app hears of later. Call the writing functions inside `withShop`, whose lock makes check-then-insert safe.
 import { type SQL, and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm'
-import { costVariant } from './costing'
+import { tryCostVariant } from './costing'
 import type { Db, ShopKey, Tx } from './db'
 import { type MovementType, locations, movements } from './schema'
 
@@ -29,6 +29,8 @@ export type NewMovement = {
   isReading?: boolean
   correctsId?: string
   inCostMinor?: number | null
+  /** Of the cost. By default the shop's */
+  currency?: string
   review?: 'possible_overwrite' | 'variant_removed'
 }
 
@@ -47,7 +49,7 @@ export async function post(tx: Tx, key: ShopKey, m: NewMovement): Promise<Moveme
     .onConflictDoNothing({ target: [movements.instance, movements.shopId, movements.source] })
     .returning()
   if (!movement) return null
-  await costVariant(tx, key, m.variantId)
+  await tryCostVariant(tx, key, m.variantId)
   return movement
 }
 

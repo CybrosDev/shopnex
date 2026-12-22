@@ -1,9 +1,10 @@
 // What the stock cost, first in, first out. Units that come in make a layer; units that go out take from the oldest layers
 // by allocations, or wait for the next layer when there are none left. Movements are costed once each, in the order they
-// were recorded, whatever their store time. Always true of a variant: what its layers have left minus the units that wait
+// were recorded, whatever their store time; only a sale goes before the return of its units. Always true of a variant: what its layers have left minus the units that wait
 // is the sum of its costed movements, and the parts of a layer with a cost add up to that cost.
-// Call the functions with a `tx` inside `withShop`. `ledger.post` costs each movement as it is recorded.
-import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+// Call the functions with a `tx` inside `withShop`. `ledger.post` costs each movement as it is recorded. A failure there
+// must not undo the recording: the movement stays uncosted, and `costAll` tries again.
+import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { log } from './log'
 import { costChanges, costLayers, layerAllocations, movements, shops } from './schema'
@@ -34,8 +35,24 @@ export function splitCost(total: number, parts: number[]): number[] {
   })
 }
 
-/** Costs the variant's movements that are not costed yet. Stops at a return whose order may still become known */
+/** `costVariant` for whoever records movements: a failure is undone and logged, and what was recorded stays */
+export async function tryCostVariant(tx: Tx, key: ShopKey, variantId: string): Promise<void> {
+  try {
+    await tx.transaction((savepoint) => costVariant(savepoint, key, variantId))
+  } catch (error) {
+    logFailure(error, key, variantId)
+  }
+}
+
+const logFailure = (error: unknown, key: ShopKey, variantId: string) =>
+  log.error({ err: error, ...key, variantId }, 'Stock could not be costed, it will be tried again')
+
+/**
+ * Costs the variant's movements that are not costed yet. Stops at a return while its order, or the sale of that order, may
+ * still become known.
+ */
 export async function costVariant(tx: Tx, key: ShopKey, variantId: string, now = new Date()): Promise<void> {
+  await followOrders(tx, key, variantId)
   const uncosted = await tx
     .select()
     .from(movements)
@@ -43,8 +60,10 @@ export async function costVariant(tx: Tx, key: ShopKey, variantId: string, now =
     .orderBy(asc(movements.seq))
   if (uncosted.length === 0) return
   const of: Of = { tx, key, variantId, currency: await currencyOf(tx, key) }
-  for (const m of uncosted) {
-    if (m.type === 'sale_returned' && !m.orderId && +now - +m.recordedAt < WAIT_MS) return
+  const costed = new Set<string>()
+  const costOnce = async (m: Movement) => {
+    if (costed.has(m.id)) return
+    costed.add(m.id)
     if (m.quantity !== 0) await costMovement(of, m)
     if (m.quantity > 0) await serveWaiting(of)
     await tx
@@ -52,46 +71,152 @@ export async function costVariant(tx: Tx, key: ShopKey, variantId: string, now =
       .set({ costed: true })
       .where(and(ofShop(movements, key), eq(movements.id, m.id)))
   }
+  for (const m of uncosted) {
+    if (m.type === 'sale_returned') {
+      const { orderId } = m
+      if (orderId)
+        for (const sale of uncosted) if (sale.type === 'sale' && sale.orderId === orderId) await costOnce(sale)
+      const mayWait = +now - +m.recordedAt < WAIT_MS
+      if (mayWait && (!orderId || (await takenFor(of, orderId)) < m.quantity)) return
+    }
+    await costOnce(m)
+  }
+}
+
+/**
+ * Events out of order can give a sale to another order after a return was costed. The units given back were those of the
+ * return's order, so when one sale has less than its order kept and another more, they change places.
+ */
+async function followOrders(tx: Tx, key: ShopKey, variantId: string): Promise<void> {
+  const ours = and(ofShop(movements, key), eq(movements.variantId, variantId))
+  const returned = and(ours, eq(movements.type, 'sale_returned'), eq(movements.costed, true))
+  if ((await tx.$count(movements, and(returned, isNotNull(movements.orderId)))) === 0) return
+  const back = tx
+    .select({ orderId: movements.orderId, units: sql<number>`sum(${movements.quantity})`.as('back_units') })
+    .from(movements)
+    .where(returned)
+    .groupBy(movements.orderId)
+    .as('back')
+  const taken = tx
+    .select({ units: sql<number>`sum(${layerAllocations.quantity})` })
+    .from(layerAllocations)
+    .where(and(ofShop(layerAllocations, key), eq(layerAllocations.movementId, movements.id)))
+  // ponytail: reads all sales of a variant that ever had a return, limit it by time if that gets slow
+  const sales = await tx
+    .select({
+      id: movements.id,
+      quantity: movements.quantity,
+      costed: movements.costed,
+      // One that is not costed yet will take all its units
+      has: sql`case when ${movements.costed} then coalesce((${taken}), 0) else -${movements.quantity} end`.mapWith(
+        Number,
+      ),
+      due: sql`greatest(0, -${movements.quantity} - coalesce(${back.units}, 0))`.mapWith(Number),
+    })
+    .from(movements)
+    .leftJoin(back, eq(back.orderId, movements.orderId))
+    .where(and(ours, eq(movements.type, 'sale')))
+    .orderBy(asc(movements.seq))
+  const wrong = sales.filter((s) => s.has !== s.due)
+  for (const sale of wrong) {
+    if (sale.has === sale.due) continue
+    const other = wrong.find((o) => o.quantity === sale.quantity && o.has === sale.due && o.has !== o.due)
+    if (!other) continue
+    const pair = [sale.id, other.id]
+    await tx
+      .update(layerAllocations)
+      .set({
+        movementId: sql`case when ${layerAllocations.movementId} = ${sale.id} then ${other.id}::uuid else ${sale.id}::uuid end`,
+      })
+      .where(and(ofShop(layerAllocations, key), inArray(layerAllocations.movementId, pair)))
+    if (sale.costed !== other.costed)
+      await tx
+        .update(movements)
+        .set({ costed: sql`not ${movements.costed}` })
+        .where(and(ours, inArray(movements.id, pair)))
+    ;[sale.has, other.has] = [other.has, sale.has]
+    ;[sale.costed, other.costed] = [other.costed, sale.costed]
+  }
+}
+
+const salesOf = ({ tx, key, variantId }: Of, orderId: string) =>
+  tx
+    .select({ id: movements.id })
+    .from(movements)
+    .where(
+      and(
+        ofShop(movements, key),
+        eq(movements.variantId, variantId),
+        eq(movements.type, 'sale'),
+        eq(movements.orderId, orderId),
+      ),
+    )
+
+/** The units that the sales of an order have now */
+async function takenFor(of: Of, orderId: string): Promise<number> {
+  const [row] = await of.tx
+    .select({ units: sql`coalesce(sum(${layerAllocations.quantity}), 0)`.mapWith(Number) })
+    .from(layerAllocations)
+    .where(and(ofShop(layerAllocations, of.key), inArray(layerAllocations.movementId, salesOf(of, orderId))))
+  return row!.units
 }
 
 async function costMovement(of: Of, m: Movement): Promise<void> {
-  const { tx, key } = of
   let units = Math.abs(m.quantity)
   if (m.type === 'sale_returned' && m.orderId) {
-    const sales = await tx
-      .select({ id: movements.id })
-      .from(movements)
-      .where(
-        and(
-          ofShop(movements, key),
-          eq(movements.variantId, of.variantId),
-          eq(movements.type, 'sale'),
-          eq(movements.orderId, m.orderId),
-        ),
-      )
+    const sales = await salesOf(of, m.orderId)
     units = await giveBack(
       of,
       sales.map((s) => s.id),
       units,
     )
-  } else if (m.type === 'correction' && m.correctsId) {
-    const [reading] = await tx
-      .select({ id: movements.id, quantity: movements.quantity })
-      .from(movements)
-      .where(and(ofShop(movements, key), eq(movements.id, m.correctsId)))
-    if (reading && reading.quantity > 0) units = await resize(of, reading.id, m.quantity)
-    // It took more, or less, than it seemed
-    else if (reading && reading.quantity < 0) {
-      if (m.quantity < 0) return take(of, reading.id, units)
-      units = await giveBack(of, [reading.id], units)
-    }
-  } else if (m.type === 'purchase_reversed' && m.correctsId) {
-    const layer = await layerOf(of, m.correctsId)
+  } else if (m.type === 'correction' && m.correctsId) units = await correct(of, m, m.correctsId)
+  else if (m.type === 'purchase_reversed' && m.correctsId) {
+    const [layer] = await layersOf(of, [m.correctsId])
     if (layer) units = await allocate(of, m.id, layer, units)
   }
   if (units === 0) return
   if (m.quantity > 0) await addLayer(of, m, units)
   else await take(of, m.id, units)
+}
+
+/**
+ * Corrects a reading: what it brought in or took was more, or less, than it seemed. Its earlier corrections are undone
+ * first, so that opposite ones cancel out. Returns how many units are left to bring in or take.
+ */
+async function correct(of: Of, m: Movement, readingId: string): Promise<number> {
+  const { tx, key } = of
+  const group = await tx
+    .select({ id: movements.id, quantity: movements.quantity })
+    .from(movements)
+    .where(
+      and(
+        ofShop(movements, key),
+        or(eq(movements.id, readingId), and(eq(movements.correctsId, readingId), eq(movements.costed, true))),
+      ),
+    )
+  const ids = group.map((g) => g.id)
+  const reading = group.find((g) => g.id === readingId)
+  let units = Math.abs(m.quantity)
+  if (m.quantity > 0) {
+    units = await giveBack(of, ids, units)
+    const [layer] = reading && reading.quantity > 0 ? await layersOf(of, [readingId]) : []
+    if (!layer || units === 0) return units
+    await resize(of, layer, units)
+    return 0
+  }
+  // The last correction first, the reading itself last
+  for (const layer of await layersOf(of, ids)) {
+    const quantity = Math.min(units, layer.remaining)
+    if (quantity === 0) continue
+    // A layer without units would lose its unit cost: the correction takes them instead
+    if (quantity === layer.quantity && layer.totalMinor !== null) await allocate(of, m.id, layer, quantity)
+    else await resize(of, layer, -quantity)
+    units -= quantity
+  }
+  if (units === 0 || !reading || reading.quantity >= 0) return units
+  await take(of, readingId, units)
+  return 0
 }
 
 async function addLayer({ tx, key, variantId, currency }: Of, m: Movement, units: number): Promise<void> {
@@ -104,19 +229,19 @@ async function addLayer({ tx, key, variantId, currency }: Of, m: Movement, units
     remaining: units,
     totalMinor: m.inCostMinor,
     remainingMinor: m.inCostMinor,
-    currency,
+    currency: m.currency ?? currency,
     receivedAt: m.liveAt ?? m.recordedAt,
     seq: m.seq,
   })
 }
 
-async function layerOf({ tx, key }: Of, movementId: string): Promise<Layer | undefined> {
-  const [layer] = await tx
+/** The layers that movements brought in, last recorded first */
+const layersOf = ({ tx, key }: Of, movementIds: string[]): Promise<Layer[]> =>
+  tx
     .select()
     .from(costLayers)
-    .where(and(ofShop(costLayers, key), eq(costLayers.movementId, movementId)))
-  return layer
-}
+    .where(and(ofShop(costLayers, key), inArray(costLayers.movementId, movementIds)))
+    .orderBy(desc(costLayers.seq))
 
 /** Stores a layer, and divides its cost again over its allocations and what is left */
 async function save({ tx, key }: Pick<Of, 'tx' | 'key'>, layer: Layer): Promise<void> {
@@ -226,22 +351,14 @@ async function giveBack(of: Of, movementIds: string[], units: number): Promise<n
   return left
 }
 
-/**
- * Changes how many units a reading brought in, at the same unit cost. Only units that are left can be taken away. Returns
- * how many could not be.
- */
-async function resize(of: Of, readingId: string, change: number): Promise<number> {
-  const layer = await layerOf(of, readingId)
-  if (!layer) return Math.abs(change)
-  const applied = Math.max(change, -layer.remaining)
-  const quantity = layer.quantity + applied
-  // A layer without units has lost its unit cost
+/** Changes how many units came in with a layer, at the same unit cost */
+async function resize(of: Of, layer: Layer, change: number): Promise<void> {
+  const quantity = layer.quantity + change
   const totalMinor =
     layer.totalMinor === null || layer.quantity === 0
       ? null
       : Math.round((layer.totalMinor * quantity) / layer.quantity)
-  await save(of, { ...layer, quantity, remaining: layer.remaining + applied, totalMinor })
-  return Math.abs(change - applied)
+  await save(of, { ...layer, quantity, remaining: layer.remaining + change, totalMinor })
 }
 
 async function currencyOf(tx: Tx, key: ShopKey): Promise<string | null> {
@@ -300,6 +417,6 @@ export async function costAll(db: Db): Promise<void> {
     try {
       await withShop(db, key, (tx) => costVariant(tx, key, variantId))
     } catch (error) {
-      log.error({ err: error, ...key, variantId }, 'Stock could not be costed, it will be tried again')
+      logFailure(error, key, variantId)
     }
 }

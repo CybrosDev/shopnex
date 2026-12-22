@@ -11,10 +11,11 @@ import { processInbox, receive } from '../src/inbox'
 import { balance } from '../src/ledger'
 import { pushDue } from '../src/outbox'
 import { costLayers, layerAllocations, movements, outbox, shops, variants } from '../src/schema'
-import { testDatabase } from './db'
+import { costingFailures, testDatabase } from './db'
 import { liveStore } from './live-store'
 
 let database: Awaited<ReturnType<typeof testDatabase>>
+const failures = costingFailures()
 before(async () => void (database = await testDatabase()))
 after(() => database.close())
 
@@ -249,6 +250,8 @@ async function run(seed: number): Promise<string[]> {
   }
   const uncosted = await database.db.$count(movements, eq(movements.costed, false))
   if (uncosted > 0) wrong.push(`${uncosted} movements are not costed`)
+  const failed = failures()
+  if (failed.length > 0) wrong.push(`costing failed: ${failed.slice(0, 4).join()}`)
   if (wrong.length > 0 && process.env.AGREEMENT_LOG) wrong.push(...log)
   return wrong
 }
