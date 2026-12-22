@@ -77,9 +77,8 @@ async function applyStock(tx: Tx, key: ShopKey, event: StoreEvent, data: StockEv
       .from(movements)
       .where(and(ofShop(key), eq(movements.source, `outbox:${data.adjustmentId}`)))
     if (movement) await setLive(tx, key, movement.id, at)
-    // An untracked variant starts from 0. Any other number means that we have yet to hear of the start, and so does a
-    // variant known only from a sale, which has no state
-    if (row && isCurrent(row, at) && (row.tracked || (row.stateAt && quantity === data.change)))
+    // It started tracking when that is all there is to its number. Otherwise we have yet to hear of the start
+    if (row && isCurrent(row, at) && (row.tracked || quantity === (await balanceAt(tx, key, variantId, at))))
       await setVariant(tx, key, variantId, { ...state, tracked: true })
   } else if (data.reason === 'edit') {
     await applyEdit(tx, key, row, data, at, source)

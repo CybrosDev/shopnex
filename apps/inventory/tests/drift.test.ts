@@ -230,6 +230,149 @@ test('an order placed after the read explains nothing in it', async () => {
   assert.equal((await s.drift())?.difference, -1)
 })
 
+test('an order that was cancelled and restocked does not explain a difference that others do', async () => {
+  for (const quantities of [[1], [1, 2]]) {
+    await database.reset()
+    const s = await open({ v1: 10 })
+    s.during(100, () => s.cancel(s.sell(['v1', 1])))
+    for (const [i, quantity] of quantities.entries()) s.during(200 + i * 100, () => s.sell(['v1', quantity]))
+    await s.check(HOUR)
+    await s.check(HOUR + SETTLED)
+    const sales = (await s.all()).filter((m) => m.type === 'sale')
+    assert.deepEqual(
+      sales.map((m) => m.orderId),
+      s.orders.slice(1).map((o) => o.id as string),
+    )
+    assert.equal(await s.bal(), s.stockOf('v1'))
+  }
+})
+
+test('an order cancelled without restock explains its difference, alone and with others', async () => {
+  for (const others of [0, 1]) {
+    await database.reset()
+    const s = await open({ v1: 10 })
+    s.during(100, () => s.cancel(s.sell(['v1', 2]), false))
+    if (others) s.during(200, () => s.sell(['v1', 1]))
+    await s.check(HOUR)
+    await s.check(HOUR + SETTLED)
+    assert.deepEqual((await s.rows()).slice(1), [['sale', -2], ...(others ? [['sale', -1]] : [])])
+  }
+})
+
+test('an order cancelled only after the read counts as sold', async () => {
+  const s = await open({ v1: 10 })
+  const placed = s.during(100, () => s.sell(['v1', 1]))
+  await s.check(HOUR)
+  const { admin } = s.shop
+  const real = admin.fetch
+  admin.fetch = async (path, init) => {
+    const answer = await real(path, init)
+    s.during(HOUR + SETTLED + 5, () => s.cancel(s.orders[0]))
+    s.during(150, () => s.sell(['v1', 1])) // its stock event is lost too, and it is later
+    return answer
+  }
+  await s.check(HOUR + SETTLED)
+  assert.equal((await s.all()).at(-1)!.orderId, (orderOnly(placed)[0]!.data as { id: string }).id)
+})
+
+test('orders from before the last reading are not fetched', async () => {
+  const s = await open({ v1: 10, v2: 10 })
+  for (let i = 0; i < 5; i++) s.during(100 + i, () => s.sell(['v1', 1]))
+  // Both are read again, v2 first: the oldest of the two counts
+  await s.deliver(...stockOnly(s.during(1000, () => s.edit('v2', 9))))
+  s.during(1500, () => s.sell(['v2', 1]))
+  await s.deliver(...stockOnly(s.during(2000, () => s.edit('v1', 9))))
+  s.during(3000, () => s.sell(['v1', 1]))
+  s.calls.length = 0
+  await s.check(HOUR)
+  await s.check(HOUR + SETTLED)
+  const asked = s.calls.map((c) => c.path).filter((path) => path.startsWith('/orders/'))
+  assert.deepEqual(asked.sort(), [5, 6].map((i) => `/orders/${s.orders[i]!.id}`).sort())
+  assert.deepEqual([await s.bal('v1'), await s.bal('v2')], [8, 8])
+})
+
+/** Makes requests for some orders, or for the list, fail */
+function refuse(s: Awaited<ReturnType<typeof open>>, status: number, fails: (id: string | undefined) => boolean) {
+  const { api } = s.shop.admin
+  type Get = (path: string, init?: { params?: { path?: { id?: string } } }) => Promise<unknown>
+  const get = api.get as unknown as Get
+  const failing: Get = async (path, init) => {
+    if (path.startsWith('/orders') && fails(init?.params?.path?.id)) throw new ShopnexError(status, 'No')
+    return get(path, init)
+  }
+  api.get = failing as never
+}
+
+test('an order that cannot be read does not hold up the others', async () => {
+  const s = await open({ v1: 10, v2: 10 })
+  s.during(100, () => s.sell(['v1', 1]))
+  s.during(200, () => s.sell(['v2', 3]))
+  refuse(s, 500, (id) => id === s.orders[1]!.id)
+  await s.check(HOUR)
+  await s.check(HOUR + SETTLED)
+  assert.deepEqual([await s.bal('v1'), await s.bal('v2')], [9, 10])
+  await s.check(HOUR + GIVEN_UP)
+  assert.deepEqual((await s.rows('v2')).at(-1), ['unexplained', -3])
+})
+
+test('without the list of orders, a difference waits, but not past 26 hours', async () => {
+  const s = await open({ v1: 10, v2: 10 })
+  await s.deliver(...orderOnly(s.during(100, () => s.sell(['v1', 5]))))
+  refuse(s, 403, (id) => !id)
+  await s.check(HOUR)
+  await assert.rejects(s.check(HOUR + SETTLED), /No/)
+  s.setStock('v2', 9)
+  await assert.rejects(s.check(HOUR + GIVEN_UP - 1), /No/)
+  assert.deepEqual([await s.bal('v1'), await s.bal('v2')], [10, 10])
+  await assert.rejects(s.check(HOUR + GIVEN_UP), /No/)
+  assert.deepEqual([await s.bal('v1'), await s.bal('v2')], [5, 10])
+  assert.equal((await s.drift())?.variantId, 'v2')
+})
+
+test('a difference first looked at again after 26 hours is still explained by its order', async () => {
+  const s = await open({ v1: 10 })
+  s.during(100, () => s.sell(['v1', 2]))
+  await s.check(HOUR)
+  await s.check(HOUR + GIVEN_UP)
+  assert.deepEqual(await s.rows(), [
+    ['opening', 10],
+    ['sale', -2],
+  ])
+})
+
+test('a fetched order is linked to the sale that came without it', async () => {
+  const s = await open({ v1: 10 })
+  await s.deliver(...stockOnly(s.during(100, () => s.sell(['v1', 1]))))
+  s.setStock('v1', 4)
+  await s.check(HOUR)
+  assert.equal((await s.all()).at(-1)!.orderId, null)
+  await s.check(HOUR + SETTLED)
+  assert.equal((await s.all()).at(-1)!.orderId, s.orders[0]!.id)
+})
+
+test('accepting can show that a later edit undid a sale', async () => {
+  const s = await open({ v1: 10 })
+  s.setStock('v1', 8)
+  await s.check(HOUR)
+  await s.deliver(...s.during(2 * HOUR, () => s.sell(['v1', 1])))
+  await s.deliver(...s.during(3 * HOUR, () => s.edit('v1', 8)))
+  const review = async () => (await s.all()).find((m) => m.type === 'store_edit')!.review
+  assert.equal(await review(), null)
+  assert.equal(await s.accept(), true)
+  assert.equal(await review(), 'possible_overwrite')
+  assert.equal(await s.bal(), 8)
+})
+
+test('a product with more variants than are compared at once', async () => {
+  const s = await open(Object.fromEntries(Array.from({ length: 230 }, (_, i) => [`v${i}`, 10])))
+  assert.equal((await database.db.select().from(variants)).length, 230)
+  for (const id of ['v0', 'v99', 'v100', 'v229']) s.setStock(id, 9)
+  await s.check(HOUR)
+  assert.equal((await database.db.select().from(drifts)).length, 4)
+  await s.check(HOUR + GIVEN_UP)
+  for (const id of ['v0', 'v99', 'v100', 'v229']) assert.equal(await s.bal(id), 9)
+})
+
 test('orders that do not add up to the difference are left alone', async () => {
   const s = await open({ v1: 10 })
   await s.deliver(...orderOnly(s.during(30, () => s.sell(['v1', 2]))))
@@ -247,10 +390,55 @@ test('a difference that changes starts its time again', async () => {
   s.setStock('v1', 6)
   await s.check(HOUR + GIVEN_UP - 1)
   await s.check(HOUR + GIVEN_UP)
-  assert.deepEqual((await s.drift())?.firstSeenAt, t(HOUR + GIVEN_UP - 1))
+  const { difference, firstSeenAt, readAt } = (await s.drift())!
+  assert.deepEqual([difference, firstSeenAt, readAt], [-4, t(HOUR + GIVEN_UP), t(HOUR + GIVEN_UP)])
+  assert.equal(await s.bal(), 10)
+  await s.check(HOUR + 2 * GIVEN_UP - 1)
   assert.equal(await s.bal(), 10)
   await s.check(HOUR + 2 * GIVEN_UP)
   assert.equal(await s.bal(), 6)
+})
+
+test('sales on their way at a check do not start the time again', async () => {
+  const s = await open({ v1: 50 })
+  s.setStock('v1', 45)
+  await s.check(HOUR)
+  const first = await s.drift()
+  for (const [i, quantity] of [1, 2, 1].entries()) {
+    const at = (3 + 4 * i) * HOUR
+    const events = s.during(at - 1, () => s.sell(['v1', quantity]))
+    await s.check(at)
+    // Only what it saw is new
+    const { difference, liveQuantity, readAt, firstSeenAt } = (await s.drift())!
+    assert.deepEqual([difference, firstSeenAt], [-5, first!.firstSeenAt])
+    assert.ok(readAt < t(at) && liveQuantity > s.stockOf('v1')!)
+    await s.deliver(...events)
+    await s.check(at + HOUR)
+    assert.deepEqual((await s.drift())!.readAt, t(at + HOUR))
+  }
+  // Nor is a difference given up, or explained by an order, at a check that shows another
+  const events = s.during(HOUR + GIVEN_UP - 1, () => s.sell(['v1', 1]))
+  await s.deliver(...orderOnly(events))
+  await s.check(HOUR + GIVEN_UP)
+  assert.equal(await s.bal(), 46)
+  await s.deliver(...events)
+  await s.check(HOUR + GIVEN_UP + SETTLED)
+  assert.deepEqual((await s.rows()).at(-1), ['unexplained', -5])
+  assert.deepEqual([await s.bal(), await s.drift()], [40, undefined])
+})
+
+test('accepting while the last check showed another difference takes what was shown', async () => {
+  const s = await open({ v1: 10 })
+  s.setStock('v1', 7)
+  await s.check(HOUR)
+  await s.check(HOUR + SETTLED)
+  const events = s.during(2 * HOUR - 1, () => s.sell(['v1', 1]))
+  await s.check(2 * HOUR)
+  assert.equal(await s.accept(), true)
+  const posted = (await s.all()).at(-1)!
+  assert.deepEqual([posted.type, posted.quantity, posted.liveAt], ['damaged', -3, t(HOUR + SETTLED)])
+  await s.deliver(...events)
+  assert.equal(await s.bal(), s.stockOf('v1'))
 })
 
 test('after 26 hours it is unexplained, and its event arriving afterwards leaves the balance right', async () => {

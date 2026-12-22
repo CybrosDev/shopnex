@@ -245,7 +245,7 @@ export const outbox = inventory.table(
   (t) => [index('outbox_due_idx').on(t.status, t.nextAttemptAt)],
 )
 
-// Live stock that differs from the ledger, for a variant
+// Live stock that differs from the ledger, for a variant. All of it is of the last check that found this difference
 export const drifts = inventory.table(
   'drifts',
   {
@@ -258,6 +258,8 @@ export const drifts = inventory.table(
     // Of this same difference, by the app's clock
     firstSeenAt: at('first_seen_at').notNull(),
     lastSeenAt: at('last_seen_at').notNull(),
+    // What the last check found when that was another difference. It takes over when the next check finds it too
+    otherDifference: integer('other_difference'),
   },
   (t) => [primaryKey({ columns: [t.instance, t.shopId, t.variantId] })],
 )

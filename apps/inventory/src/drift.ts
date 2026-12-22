@@ -8,6 +8,7 @@ import type { ShopContext } from '@shopnex/app'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { type StoreProduct, applyRemovedVariant, reviewReadings, stopTracking } from './events'
 import { type AdjustReason, balanceAt, balancesAt, postEvent, postReading } from './ledger'
+import { reasonOf } from './inbox'
 import { log } from './log'
 import { type StoreOrder, linkOrders, saveOrder, unexplainedOrderGroups } from './orders'
 import { drifts, inbox, movements, orders, outbox, shops, variants } from './schema'
@@ -20,12 +21,14 @@ export const GIVE_UP_MS = 26 * 3_600_000
 const HOUR_MS = 3_600_000
 const ORDERS_MS = 48 * HOUR_MS
 const PAGE = 100
+/** Variants compared in one transaction, which holds up the shop's events */
+const CHUNK = 100
 
 export type Drift = typeof drifts.$inferSelect
 type Item = { product: StoreProduct; variant: StoreProduct['variants'][number] }
 type Read = { readAt: Date; items: Item[] }
-/** `ordersRead`: the store's recent orders are here, so one of them may explain a difference */
-type Check = { id: string; now: Date; ordersRead: boolean }
+/** `orders`: whether the store's recent orders are here, as one of them may explain a difference */
+type Check = { id: string; now: Date; orders: 'not read' | 'read' | 'failed' }
 
 const ofShop = (table: typeof drifts | typeof inbox | typeof orders | typeof outbox | typeof variants, key: ShopKey) =>
   and(eq(table.instance, key.instance), eq(table.shopId, key.shopId))
@@ -40,7 +43,7 @@ export const checkDrift = (db: Db, shop: ShopContext, now = new Date()): Promise
 
 async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
   const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
-  const check: Check = { id: randomUUID(), now, ordersRead: false }
+  const check: Check = { id: randomUUID(), now, orders: 'not read' }
   const reads: Read[] = []
   for await (const { readAt, products } of readProducts(shop))
     reads.push({
@@ -49,15 +52,25 @@ async function runCheck(db: Db, shop: ShopContext, now: Date): Promise<void> {
     })
 
   const unsettled: Read[] = []
-  for (const read of reads) {
-    const items = await whenReady(db, key, (tx) => compare(tx, key, check, read))
-    if (items?.length) unsettled.push({ readAt: read.readAt, items })
-  }
+  for (const { readAt, items } of reads)
+    for (let from = 0; from < items.length; from += CHUNK) {
+      const read = { readAt, items: items.slice(from, from + CHUNK) }
+      const left = await whenReady(db, key, (tx) => compare(tx, key, check, read))
+      if (left?.length) unsettled.push({ readAt, items: left })
+    }
   await whenReady(db, key, (tx) => closeMissing(tx, key, check, reads))
 
   if (unsettled.length === 0) return
-  await fetchOrders(db, shop, key, now)
-  for (const read of unsettled) await whenReady(db, key, (tx) => compare(tx, key, { ...check, ordersRead: true }, read))
+  let failure: unknown
+  try {
+    await fetchOrders(db, shop, key, await ordersSince(db, key, now, unsettled))
+    check.orders = 'read'
+  } catch (error) {
+    failure = error
+    check.orders = 'failed'
+  }
+  for (const read of unsettled) await whenReady(db, key, (tx) => compare(tx, key, check, read))
+  if (failure) throw failure
 }
 
 /** Does nothing for a shop whose products are being read again: that records everything */
@@ -66,7 +79,6 @@ const whenReady = <T>(db: Db, key: ShopKey, fn: (tx: Tx) => Promise<T>): Promise
 
 /** Returns the variants that need the store's recent orders first */
 async function compare(tx: Tx, key: ShopKey, check: Check, { readAt, items }: Read): Promise<Item[]> {
-  if (items.length === 0) return []
   const { now } = check
   const ids = items.map((i) => i.variant.id)
   const isWaiting = await waiting(tx, key, now)
@@ -123,22 +135,28 @@ async function compare(tx: Tx, key: ShopKey, check: Check, { readAt, items }: Re
       if (before) await forget(tx, key, variantId)
       continue
     }
+    if (before && before.difference !== difference && before.otherDifference !== difference) {
+      // Perhaps a sale whose event is on its way: a busy variant has one at many checks, and they must not start the time
+      // of a real difference again
+      await tx.update(drifts).set({ otherDifference: difference }).where(ofVariant(key, variantId))
+      continue
+    }
     const firstSeenAt = before?.difference === difference ? before.firstSeenAt : now
     const lasted = +now - +firstSeenAt
     if (difference < 0 && lasted >= SETTLE_MS) {
-      if (!check.ordersRead) needOrders.push(item)
-      else if (await recoverSales(tx, key, variantId, -difference, readAt)) {
+      if (check.orders === 'not read') needOrders.push(item)
+      else if (check.orders === 'read' && (await recoverSales(tx, key, variantId, -difference, readAt))) {
         await forget(tx, key, variantId)
         continue
       }
     }
-    if (lasted >= GIVE_UP_MS && (difference > 0 || check.ordersRead)) {
+    if (lasted >= GIVE_UP_MS && (difference > 0 || check.orders !== 'not read')) {
       await postReading(tx, key, { ...reading, liveQuantity, type: 'unexplained' })
       await reviewReadings(tx, key, variantId, readAt)
       await forget(tx, key, variantId)
       continue
     }
-    const seen = { difference, liveQuantity, readAt, firstSeenAt, lastSeenAt: now }
+    const seen = { difference, liveQuantity, readAt, firstSeenAt, lastSeenAt: now, otherDifference: null }
     await tx
       .insert(drifts)
       .values({ ...key, ...seen, variantId })
@@ -173,29 +191,42 @@ async function waiting(tx: Tx, key: ShopKey, now: Date): Promise<(variantId: str
   return (variantId, productId) => variantIds.has(variantId) || productIds.has(productId)
 }
 
-/**
- * Records the sale of an order without one that took exactly the units missing, or of all such orders when together they
- * did. A reading already includes the orders before it, so only later ones count.
- */
-async function recoverSales(tx: Tx, key: ShopKey, variantId: string, missing: number, readAt: Date): Promise<boolean> {
-  const [last] = await tx
-    .select({ at: max(movements.liveAt) })
+/** When the store's number of each variant was last recorded. An older order is included in it */
+async function lastReadings(db: Db | Tx, key: ShopKey, variantIds: string[], readAt: Date): Promise<Map<string, Date>> {
+  const rows = await db
+    .select({ id: movements.variantId, at: max(movements.liveAt) })
     .from(movements)
     .where(
       and(
         eq(movements.instance, key.instance),
         eq(movements.shopId, key.shopId),
-        eq(movements.variantId, variantId),
+        inArray(movements.variantId, variantIds),
         eq(movements.isReading, true),
         lte(movements.liveAt, readAt),
       ),
     )
+    .groupBy(movements.variantId)
+  return new Map(rows.map((r) => [r.id, r.at!]))
+}
+
+/**
+ * Records the sale of an order without one that took exactly the units missing, or of all such orders when together they
+ * did. A reading already includes the orders before it, so only later ones count. Cancelled orders come last: most were
+ * restocked.
+ */
+async function recoverSales(tx: Tx, key: ShopKey, variantId: string, missing: number, readAt: Date): Promise<boolean> {
+  const last = (await lastReadings(tx, key, [variantId], readAt)).get(variantId)
   // Earliest first
   const groups = (await unexplainedOrderGroups(tx, key, variantId)).filter(
-    (g) => g.at <= readAt && (!last?.at || g.at > last.at),
+    (g) => g.at <= readAt && (!last || g.at > last),
   )
-  const single = groups.find((g) => g.quantity === missing)
-  const found = single ? [single] : groups.reduce((sum, g) => sum + g.quantity, 0) === missing ? groups : []
+  const explaining = (from: typeof groups) => {
+    const single = from.find((g) => g.quantity === missing)
+    if (single) return [single]
+    return from.reduce((sum, g) => sum + g.quantity, 0) === missing ? from : undefined
+  }
+  const standing = groups.filter((g) => !g.cancelledAt || g.cancelledAt > readAt)
+  const found = explaining(standing) ?? explaining(groups) ?? []
   for (const { orderId, quantity, at } of found)
     await postEvent(tx, key, {
       variantId,
@@ -248,14 +279,25 @@ async function closeMissing(tx: Tx, key: ShopKey, check: Check, reads: Read[]): 
   )
 }
 
-/** Adds the orders of the last 48 hours that we never heard of */
-async function fetchOrders(db: Db, shop: ShopContext, key: ShopKey, now: Date): Promise<void> {
+/** 48 hours ago, or the oldest last reading of these variants when that is later: no older order can explain anything */
+async function ordersSince(db: Db, key: ShopKey, now: Date, reads: Read[]): Promise<Date> {
+  let oldest = now
+  for (const { readAt, items } of reads) {
+    const ids = items.map((i) => i.variant.id)
+    const last = await lastReadings(db, key, ids, readAt)
+    for (const id of ids) oldest = new Date(Math.min(+oldest, +(last.get(id) ?? 0)))
+  }
+  return new Date(Math.max(+oldest, +now - ORDERS_MS))
+}
+
+/** Adds the orders since then that we never heard of. Throws when the list cannot be read; an order that cannot is left out */
+async function fetchOrders(db: Db, shop: ShopContext, key: ShopKey, since: Date): Promise<void> {
   const { api } = shop.admin
   const recent = new Set<string>()
   // Newest first
   for (let offset = 0; ; offset += PAGE) {
     const { items } = await api.get('/orders', { params: { query: { limit: PAGE, offset } } })
-    const inTime = items.filter((o) => +new Date(o.createdAt) >= +now - ORDERS_MS)
+    const inTime = items.filter((o) => new Date(o.createdAt) >= since)
     for (const { id } of inTime) recent.add(id)
     if (inTime.length < PAGE) break
   }
@@ -265,21 +307,18 @@ async function fetchOrders(db: Db, shop: ShopContext, key: ShopKey, now: Date): 
     .from(orders)
     .where(and(ofShop(orders, key), inArray(orders.orderId, [...recent])))
   for (const { id } of known) recent.delete(id)
-  for (const id of recent) {
-    let order: StoreOrder
+  for (const id of recent)
     try {
-      order = (await api.get('/orders/{id}', { params: { path: { id } } })) as StoreOrder
+      const order = (await api.get('/orders/{id}', { params: { path: { id } } })) as StoreOrder
+      await whenReady(db, key, async (tx) => {
+        await saveOrder(tx, key, order, {})
+        const variantIds = order.items.flatMap((i) => i.variantId ?? [])
+        await linkOrders(tx, key, variantIds)
+      })
     } catch (error) {
-      // Deleted since the list was read
-      if ((error as { status?: number }).status === 404) continue
-      throw error
+      const { status } = error as { status?: number }
+      log.warn({ ...key, orderId: id, reason: reasonOf(error), status }, 'Order could not be read')
     }
-    await whenReady(db, key, async (tx) => {
-      await saveOrder(tx, key, order, {})
-      const variantIds = order.items.flatMap((i) => i.variantId ?? [])
-      await linkOrders(tx, key, variantIds)
-    })
-  }
 }
 
 /** The differences to show to staff: those that lasted */

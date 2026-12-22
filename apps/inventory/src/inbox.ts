@@ -75,8 +75,8 @@ const applyStored = (db: Db, key: ShopKey, webhookId: string): Promise<boolean> 
     return true
   })
 
-/** The kind of error only: its message can quote the event */
-function reasonOf(error: unknown): string {
+/** The kind of error only: its message can quote the event or the order */
+export function reasonOf(error: unknown): string {
   if (!(error instanceof Error)) return 'Error'
   const { code } = (error.cause ?? error) as { code?: unknown }
   return typeof code === 'string' ? `${error.name} ${code}` : error.name

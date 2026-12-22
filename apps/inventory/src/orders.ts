@@ -242,9 +242,14 @@ export async function unexplainedOrderGroups(
   tx: Tx,
   key: ShopKey,
   variantId: string,
-): Promise<{ orderId: string; quantity: number; at: Date }[]> {
+): Promise<{ orderId: string; quantity: number; at: Date; cancelledAt: Date | null }[]> {
   return tx
-    .select({ orderId: orders.orderId, quantity: sql`sum(${orderLines.quantity})`.mapWith(Number), at: soldAt })
+    .select({
+      orderId: orders.orderId,
+      quantity: sql`sum(${orderLines.quantity})`.mapWith(Number),
+      at: soldAt,
+      cancelledAt: cancelledAt as SQL<Date | null>,
+    })
     .from(orderLines)
     .innerJoin(orders, and(ofShop(orders, key), eq(orders.orderId, orderLines.orderId)))
     .where(
@@ -266,6 +271,6 @@ export async function unexplainedOrderGroups(
         ),
       ),
     )
-    .groupBy(orders.orderId, soldAt)
+    .groupBy(orders.orderId, soldAt, cancelledAt)
     .orderBy(soldAt, orders.orderId)
 }

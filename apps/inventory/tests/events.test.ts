@@ -331,7 +331,7 @@ test('an untracked variant’s order makes no movement', async () => {
   await send(event('order.created', t(10), orderOf('o1', t(9.9), [{ id: 'l1', quantity: 2 }])))
   assert.deepEqual(await all(), [])
   const groups = await withShop(database.db, key, (tx) => unexplainedOrderGroups(tx, key, 'v1'))
-  assert.deepEqual(groups, [{ orderId: 'o1', quantity: 2, at: t(10) }])
+  assert.deepEqual(groups, [{ orderId: 'o1', quantity: 2, at: t(10), cancelledAt: null }])
 })
 
 test('unexplained orders are totals per variant, without those that have a sale', async () => {
@@ -358,8 +358,8 @@ test('unexplained orders are totals per variant, without those that have a sale'
   )
   const groups = (variantId: string, shop = key) =>
     withShop(database.db, shop, (tx) => unexplainedOrderGroups(tx, shop, variantId))
-  assert.deepEqual(await groups('v1'), [{ orderId: 'o2', quantity: 2, at: t(100) }])
-  assert.deepEqual(await groups('v2'), [{ orderId: 'o1', quantity: 5, at: t(10.02) }])
+  assert.deepEqual(await groups('v1'), [{ orderId: 'o2', quantity: 2, at: t(100), cancelledAt: null }])
+  assert.deepEqual(await groups('v2'), [{ orderId: 'o1', quantity: 5, at: t(10.02), cancelledAt: null }])
   assert.deepEqual(await groups('v1', other), [])
 })
 
@@ -573,6 +573,18 @@ test('our adjustment does not open a variant known only from a sale', async () =
     ['sale', -1],
   ])
   assert.equal((await row())!.tracked, true)
+})
+
+test('our adjustment does not track a variant whose start and sales we have yet to hear of', async () => {
+  await open(null)
+  await withShop(database.db, key, (tx) =>
+    post(tx, key, { variantId: 'v1', quantity: 5, type: 'found', source: 'outbox:a1', liveAt: null }),
+  )
+  // Tracked from 1 since t(5), which we do not know
+  await send(stock('order', t(10), 0, -1), stock('edit', t(20), 5, 5, { adjustmentId: 'a1' }))
+  assert.deepEqual([await bal(), (await row())!.tracked], [4, false])
+  await send(stock('edit', t(5), 1, null))
+  assert.deepEqual([await bal(), (await row())!.tracked], [5, true])
 })
 
 test('another quantity in a product event is left to the drift check', async () => {
