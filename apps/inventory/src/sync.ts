@@ -3,7 +3,7 @@
 // After a reinstall the products are read again, as nothing told us what changed in between.
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
-import type { ShopContext } from '@shopnex/app'
+import { type ShopContext, ShopnexError } from '@shopnex/app'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { type StoreProduct, applyRemovedVariant, stopTracking } from './events'
 import { postReading } from './ledger'
@@ -23,7 +23,7 @@ export const TOPICS = [
 
 const PAGE = 100
 // The `Date` header has whole seconds, so a smaller difference says nothing about the clocks
-const CLOCK_TOLERANCE_MS = 2000
+export const CLOCK_TOLERANCE_MS = 2000
 
 const ofShop = (table: typeof shops | typeof variants, key: ShopKey) =>
   and(eq(table.instance, key.instance), eq(table.shopId, key.shopId))
@@ -55,7 +55,7 @@ export async function* readProducts(shop: ShopContext): AsyncGenerator<{ readAt:
   for (;;) {
     const response = await shop.admin.fetch(`/products?limit=${PAGE}&offset=${offset}`)
     const now = new Date()
-    if (!response.ok) throw new Error(`GET /products: ${response.status}`)
+    if (!response.ok) throw new ShopnexError(response.status, `GET /products: ${response.status}`)
     const storeTime = new Date(response.headers.get('date') ?? NaN)
     const readAt = Math.abs(+now - +storeTime) > CLOCK_TOLERANCE_MS ? storeTime : now
     const { items, total } = (await response.json()) as { items: StoreProduct[]; total: number }
@@ -77,17 +77,24 @@ export async function* readProducts(shop: ShopContext): AsyncGenerator<{ readAt:
   }
 }
 
-const running = new Map<string, Promise<void>>()
+/** For a job that must not run twice at once for a shop: calls at the same time share one run */
+export function onePerShop(): (key: ShopKey, job: () => Promise<void>) => Promise<void> {
+  const running = new Map<string, Promise<void>>()
+  return (key, job) => {
+    const id = `${key.instance}|${key.shopId}`
+    const current = running.get(id)
+    if (current) return current
+    const run = job().finally(() => running.delete(id))
+    running.set(id, run)
+    return run
+  }
+}
+
+const sharing = onePerShop()
 
 /** Leaves the shop ready, or throws and leaves it to the next call. Calls at the same time share one run */
-export function setUp(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
-  const id = `${shop.instance}|${shop.shopId}`
-  const current = running.get(id)
-  if (current) return current
-  const run = sync(db, shop, appUrl).finally(() => running.delete(id))
-  running.set(id, run)
-  return run
-}
+export const setUp = (db: Db, shop: ShopContext, appUrl: string): Promise<void> =>
+  sharing(shop, () => sync(db, shop, appUrl))
 
 async function sync(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
   const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
@@ -134,6 +141,32 @@ async function sync(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
   })
 }
 
+/** Adds a variant or brings it up to date with what the store answered at `readAt` */
+export async function saveVariant(
+  tx: Tx,
+  key: ShopKey,
+  product: StoreProduct,
+  v: StoreProduct['variants'][number],
+  readAt: Date,
+  syncRunId?: string,
+): Promise<void> {
+  const state = {
+    productId: product.id,
+    productTitle: product.title,
+    variantTitle: v.title,
+    sku: v.sku,
+    tracked: v.inventoryQuantity !== null,
+    liveQuantity: v.inventoryQuantity,
+    removedAt: null,
+    stateAt: readAt,
+    syncRunId,
+  }
+  await tx
+    .insert(variants)
+    .values({ ...key, ...state, variantId: v.id })
+    .onConflictDoUpdate({ target: [variants.instance, variants.shopId, variants.variantId], set: state })
+}
+
 async function saveProducts(
   tx: Tx,
   key: ShopKey,
@@ -154,21 +187,7 @@ async function saveProducts(
       if (row?.syncRunId === runId) continue
       if (row?.stateAt && row.stateAt > readAt) continue
       const quantity = v.inventoryQuantity
-      const state = {
-        productId: product.id,
-        productTitle: product.title,
-        variantTitle: v.title,
-        sku: v.sku,
-        tracked: quantity !== null,
-        liveQuantity: quantity,
-        removedAt: null,
-        stateAt: readAt,
-        syncRunId: runId,
-      }
-      await tx
-        .insert(variants)
-        .values({ ...key, ...state, variantId: v.id })
-        .onConflictDoUpdate({ target: [variants.instance, variants.shopId, variants.variantId], set: state })
+      await saveVariant(tx, key, product, v, readAt, runId)
 
       const reading = { variantId: v.id, readAt, source: row ? `sync:${runId}:${v.id}` : `opening:${v.id}` }
       if (!row?.tracked) {

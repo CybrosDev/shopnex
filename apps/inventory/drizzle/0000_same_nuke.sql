@@ -3,9 +3,10 @@ CREATE TABLE "app_inventory"."drifts" (
 	"shop_id" text NOT NULL,
 	"variant_id" text NOT NULL,
 	"difference" integer NOT NULL,
+	"live_quantity" integer NOT NULL,
+	"read_at" timestamp (3) with time zone NOT NULL,
 	"first_seen_at" timestamp (3) with time zone NOT NULL,
 	"last_seen_at" timestamp (3) with time zone NOT NULL,
-	"read_at" timestamp (3) with time zone,
 	CONSTRAINT "drifts_instance_shop_id_variant_id_pk" PRIMARY KEY("instance","shop_id","variant_id")
 );
 --> statement-breakpoint

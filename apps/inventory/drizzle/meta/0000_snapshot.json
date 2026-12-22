@@ -1,5 +1,5 @@
 {
-  "id": "d71988f0-819d-48ce-84b6-4f589bb2b234",
+  "id": "c9f696ec-8b47-4140-8908-f2ea6bde73ea",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -32,6 +32,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "live_quantity": {
+          "name": "live_quantity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "read_at": {
+          "name": "read_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
         "first_seen_at": {
           "name": "first_seen_at",
           "type": "timestamp (3) with time zone",
@@ -43,12 +55,6 @@
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "read_at": {
-          "name": "read_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},

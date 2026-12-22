@@ -2,7 +2,7 @@
 // store's time at which its number changed. A reading is a movement made from looking at the store's number: it holds the
 // difference that made the ledger agree at that moment, so it already includes everything that happened before it, also
 // what this app hears of later. Call the writing functions inside `withShop`, whose lock makes check-then-insert safe.
-import { type SQL, and, asc, desc, eq, getTableColumns, gte, isNull, lte, ne, or, sql } from 'drizzle-orm'
+import { type SQL, and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm'
 import type { Db, ShopKey, Tx } from './db'
 import { type MovementType, locations, movements } from './schema'
 
@@ -62,6 +62,16 @@ export const balance = (tx: Tx, key: ShopKey, variantId: string): Promise<number
 /** What the store's number was at a moment, as far as the ledger knows */
 export const balanceAt = (tx: Tx, key: ShopKey, variantId: string, at: Date): Promise<number> =>
   sum(tx, and(ofVariant(key, variantId), lte(movements.liveAt, at)))
+
+/** `balanceAt` for many variants. One without movements is left out */
+export async function balancesAt(tx: Tx, key: ShopKey, variantIds: string[], at: Date): Promise<Map<string, number>> {
+  const rows = await tx
+    .select({ id: movements.variantId, total: sql`sum(${movements.quantity})`.mapWith(Number) })
+    .from(movements)
+    .where(and(ofShop(key), inArray(movements.variantId, variantIds), lte(movements.liveAt, at)))
+    .groupBy(movements.variantId)
+  return new Map(rows.map((r) => [r.id, r.total]))
+}
 
 const recorded = async (tx: Tx, key: ShopKey, source: string): Promise<boolean> =>
   (await tx.$count(movements, and(ofShop(key), eq(movements.source, source)))) > 0

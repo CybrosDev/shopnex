@@ -252,9 +252,12 @@ export const drifts = inventory.table(
     ...key,
     variantId: text('variant_id').notNull(),
     difference: integer().notNull(),
+    // The store's number at `read_at`
+    liveQuantity: integer('live_quantity').notNull(),
+    readAt: at('read_at').notNull(),
+    // Of this same difference, by the app's clock
     firstSeenAt: at('first_seen_at').notNull(),
     lastSeenAt: at('last_seen_at').notNull(),
-    readAt: at('read_at'),
   },
   (t) => [primaryKey({ columns: [t.instance, t.shopId, t.variantId] })],
 )
