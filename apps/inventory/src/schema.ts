@@ -112,7 +112,7 @@ export const movements = inventory.table(
     note: text(),
     // Where the movement came from (a webhook, an order line, a receipt…): a repeat of the same event adds nothing
     source: text().notNull(),
-    // When the store says it happened, null for a movement made in this app
+    // The store's time at which its number changed, null when the change is not in the store yet
     liveAt: at('live_at'),
     recordedAt: at('recorded_at').notNull().defaultNow(),
     // A reading of the live count (opening balance, recount) rather than a change

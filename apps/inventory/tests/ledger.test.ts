@@ -13,7 +13,7 @@ import {
   postReading,
   setLive,
 } from '../src/ledger'
-import { movements } from '../src/schema'
+import { locations, movements } from '../src/schema'
 import { testDatabase } from './db'
 
 let database: Awaited<ReturnType<typeof testDatabase>>
@@ -232,6 +232,63 @@ test('history leaves out readings without a difference, and pages stay full', as
   )
 })
 
+test('another variant’s movements never count', async () => {
+  const other = (m: { quantity: number; liveAt: Date | null; type?: MovementType; isReading?: boolean }) =>
+    add({ variantId: 'v2', ...m })
+  await other({ quantity: 50, liveAt: t(-3), type: 'opening', isReading: true })
+  const opening = await reading(10, t(0), 'opening')
+  await other({ quantity: -5, liveAt: t(30), type: 'recount', isReading: true })
+  await other({ quantity: 7, liveAt: null })
+  await event(-2, t(5)) // only the other variant has a newer reading
+  await event(-1, t(-5), 'sale', 'late') // the other variant has an earlier reading to correct
+  const corrections = (await all()).filter((m) => m.type === 'correction')
+  const shown = await history(database.db, key, variantId, { limit: 10 })
+  assert.deepEqual(
+    {
+      balance: await bal(),
+      balanceAt: await balAt(t(30)),
+      corrections: corrections.map((m) => [m.source, m.quantity, m.correctsId]),
+      history: shown.map((m) => [m.variantId, m.quantity, m.balance]),
+    },
+    {
+      balance: 8,
+      balanceAt: 8,
+      corrections: [['correction:late', 1, opening!.id]],
+      history: [
+        [variantId, -2, 8],
+        [variantId, 1, 10],
+        [variantId, 10, 9],
+        [variantId, -1, -1],
+      ],
+    },
+  )
+})
+
+test('a reading between two openings counts: the first opening is the limit', async () => {
+  await reading(10, t(0), 'opening')
+  await reading(0, t(10), 'store_edit') // tracking stopped
+  await reading(6, t(20), 'opening') // and started again
+  assert.equal((await reading(12, t(5), 'store_edit'))?.quantity, 2)
+  assert.equal(await reading(3, t(-1), 'store_edit'), null)
+  assert.equal(await balAt(t(5)), 12)
+  assert.equal(await bal(), 6)
+})
+
+test('a movement gets its own shop’s default location', async () => {
+  const others = [
+    { ...key, shopId: 'other' },
+    { ...key, instance: 'https://other.example.com' },
+  ]
+  // The other shops first, so theirs are the first locations found
+  for (const shop of [...others, key]) await add({ quantity: 1, liveAt: t(0) }, shop)
+  const found = await database.db
+    .select({ instance: locations.instance, shopId: locations.shopId })
+    .from(movements)
+    .innerJoin(locations, eq(locations.id, movements.locationId))
+    .orderBy(asc(movements.seq))
+  assert.deepEqual(found, [...others, key])
+})
+
 test('another shop’s movements never count', async () => {
   for (const other of [
     { ...key, shopId: 'other' },
@@ -240,6 +297,8 @@ test('another shop’s movements never count', async () => {
     await reading(50, t(10), 'opening', 'same', other)
     const theirs = await add({ quantity: 7, liveAt: null, source: 'receipt' }, other)
     await live(theirs!.id, t(3)) // not ours to date
+    const [undated] = await database.db.select().from(movements).where(eq(movements.id, theirs!.id))
+    assert.equal(undated!.liveAt, null)
     assert.equal(await bal(other), 57)
   }
   assert.equal(await bal(), 0)
@@ -260,43 +319,51 @@ const generator = (seed: number) => (below: number) => {
   return Math.floor((((x ^ (x >>> 14)) >>> 0) / 2 ** 32) * below)
 }
 
-test('whatever order the store’s changes arrive in, the balance ends at the store’s number', async () => {
+test('whatever order the store’s changes arrive in, the balance ends right at every step', async () => {
   for (let seed = 1; seed <= 40; seed++) {
     await database.reset()
     const random = generator(seed)
-    let stock = random(10)
-    const log = [`opening ${stock}`]
-    const deliveries = [
-      {
-        step: 0,
-        deliver: (
-          (n) => () =>
-            reading(n, t(0), 'opening', 's0')
-        )(stock),
-      },
+    const stock = [random(10)] // the store's number after each step
+    const log = [`opening ${stock[0]}`]
+    const deliveries: { step: number; deliver: () => Promise<unknown> }[] = [
+      { step: 0, deliver: () => reading(stock[0]!, t(0), 'opening', 's0') },
     ]
     for (let step = 1; step <= 7; step++) {
       const at = t(step)
       const from = `s${step}`
-      const kind = ['sale', 'sale_returned', 'store_edit', 'recount'][random(4)] as MovementType
+      const kind = (['sale', 'sale_returned', 'store_edit', 'recount', 'purchase'] as const)[random(5)]!
+      const change = 1 + random(3)
+      const last = stock[step - 1]!
       if (kind === 'sale' || kind === 'sale_returned') {
-        const change = kind === 'sale' ? -1 - random(3) : 1 + random(3)
-        stock += change
-        deliveries.push({ step, deliver: () => event(change, at, kind, from) })
+        const quantity = kind === 'sale' ? -change : change
+        stock.push(last + quantity)
+        deliveries.push({ step, deliver: () => event(quantity, at, kind, from) })
+      } else if (kind === 'purchase') {
+        stock.push(last + change)
+        // Received here first; the store's time for it is known later, perhaps after newer readings
+        let id: string | undefined
+        const deliver = async () => {
+          if (id) await live(id, at)
+          else id = (await add({ quantity: change, liveAt: null, source: from }))!.id
+        }
+        deliveries.push({ step, deliver }, { step, deliver })
       } else {
-        if (kind === 'store_edit') stock = random(10)
-        const seen = stock
+        const seen = kind === 'store_edit' ? random(10) : last
+        stock.push(seen)
         deliveries.push({ step, deliver: () => reading(seen, at, kind, from) })
       }
-      log.push(`${kind} → ${stock}`)
+      log.push(`${kind} → ${stock[step]}`)
     }
-    for (let i = 0; i < 3; i++) deliveries.push(deliveries[random(8)]!)
+    for (let i = 0; i < 3; i++) deliveries.push(deliveries[random(deliveries.length)]!)
     for (let i = deliveries.length - 1; i > 0; i--) {
       const j = random(i + 1)
       ;[deliveries[i], deliveries[j]] = [deliveries[j]!, deliveries[i]!]
     }
     for (const { deliver } of deliveries) await deliver()
-    const order = deliveries.map((d) => d.step).join(' ')
-    assert.equal(await bal(), stock, `seed ${seed}: ${log.join(', ')}; delivered ${order}`)
+    const message = `seed ${seed}: ${log.join(', ')}; delivered ${deliveries.map((d) => d.step).join(' ')}`
+    assert.equal(await bal(), stock.at(-1), message)
+    const known: number[] = []
+    for (const step of stock.keys()) known.push(await balAt(t(step)))
+    assert.deepEqual(known, stock, message)
   }
 })

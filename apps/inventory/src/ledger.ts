@@ -69,6 +69,7 @@ const recorded = async (tx: Tx, key: ShopKey, source: string): Promise<boolean> 
 /**
  * The late rule: a reading taken at or after `liveAt` already includes this change, so the earliest such reading gets an
  * opposite correction. That one is enough: readings after it were compared with a balance that includes it.
+ * Of two readings in the same millisecond, the first to arrive wins: the second's difference is taken back here.
  */
 async function offsetLater(
   tx: Tx,
