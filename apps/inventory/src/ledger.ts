@@ -3,6 +3,7 @@
 // difference that made the ledger agree at that moment, so it already includes everything that happened before it, also
 // what this app hears of later. Call the writing functions inside `withShop`, whose lock makes check-then-insert safe.
 import { type SQL, and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm'
+import { costVariant } from './costing'
 import type { Db, ShopKey, Tx } from './db'
 import { type MovementType, locations, movements } from './schema'
 
@@ -34,7 +35,7 @@ export type NewMovement = {
 const ofShop = (key: ShopKey) => and(eq(movements.instance, key.instance), eq(movements.shopId, key.shopId))
 const ofVariant = (key: ShopKey, variantId: string) => and(ofShop(key), eq(movements.variantId, variantId))
 
-/** Adds a movement as it is. Null when its source was already recorded */
+/** Adds a movement as it is, and costs it. Every movement goes through here. Null when its source was already recorded */
 export async function post(tx: Tx, key: ShopKey, m: NewMovement): Promise<Movement | null> {
   const [location] = await tx
     .select({ id: locations.id })
@@ -45,7 +46,9 @@ export async function post(tx: Tx, key: ShopKey, m: NewMovement): Promise<Moveme
     .values({ ...m, instance: key.instance, shopId: key.shopId, locationId: location!.id })
     .onConflictDoNothing({ target: [movements.instance, movements.shopId, movements.source] })
     .returning()
-  return movement ?? null
+  if (!movement) return null
+  await costVariant(tx, key, m.variantId)
+  return movement
 }
 
 async function sum(tx: Db | Tx, where: SQL | undefined): Promise<number> {

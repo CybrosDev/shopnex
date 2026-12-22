@@ -143,10 +143,71 @@ export const movements = inventory.table(
     unique('movements_source_key').on(t.instance, t.shopId, t.source),
     index('movements_variant_idx').on(t.instance, t.shopId, t.variantId, t.seq),
     index('movements_order_idx').on(t.instance, t.shopId, t.orderId),
+    index('movements_uncosted_idx')
+      .on(t.instance, t.shopId, t.variantId, t.seq)
+      .where(sql`not ${t.costed}`),
     check('movements_type_check', sql`${t.type} in (${list(MOVEMENT_TYPES)})`),
     check('movements_review_check', sql`${t.review} in ('possible_overwrite','variant_removed')`),
     check('movements_resolution_check', sql`${t.resolution} in ('restored','kept','carried','written_off')`),
   ],
+)
+
+// Units that came in together. Its allocations and what is left always add up to `quantity`, and their costs to
+// `total_minor`, which is null while the cost is unknown
+export const costLayers = inventory.table(
+  'cost_layers',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    ...key,
+    variantId: text('variant_id').notNull(),
+    locationId: uuid('location_id').notNull(),
+    movementId: uuid('movement_id').notNull().unique(),
+    quantity: integer().notNull(),
+    remaining: integer().notNull(),
+    totalMinor: money('total_minor'),
+    // The share of the units left
+    remainingMinor: money('remaining_minor'),
+    // The shop's when the units came in or their cost was entered. Null when the shop's was not known yet
+    currency: text(),
+    receivedAt: at('received_at').notNull(),
+    // The movement's: between layers of the same time, the first recorded goes first
+    seq: bigint({ mode: 'number' }).notNull(),
+  },
+  (t) => [index('cost_layers_variant_idx').on(t.instance, t.shopId, t.variantId, t.receivedAt, t.seq)],
+)
+
+// Which layers a movement took its units from. Without a layer: units that went before any stock had arrived for them
+export const layerAllocations = inventory.table(
+  'layer_allocations',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    seq: bigserial({ mode: 'number' }).notNull(),
+    ...key,
+    movementId: uuid('movement_id').notNull(),
+    layerId: uuid('layer_id'),
+    quantity: integer().notNull(),
+    costMinor: money('cost_minor'),
+  },
+  (t) => [
+    index('layer_allocations_layer_idx').on(t.instance, t.shopId, t.layerId, t.seq),
+    index('layer_allocations_movement_idx').on(t.instance, t.shopId, t.movementId),
+  ],
+)
+
+// Every change that staff made to what a layer cost
+export const costChanges = inventory.table(
+  'cost_changes',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    ...key,
+    layerId: uuid('layer_id').notNull(),
+    oldMinor: money('old_minor'),
+    newMinor: money('new_minor'),
+    reason: text().notNull(),
+    userId: text('user_id').notNull(),
+    at: at('at').notNull().defaultNow(),
+  },
+  (t) => [index('cost_changes_layer_idx').on(t.instance, t.shopId, t.layerId)],
 )
 
 // A copy of the order, for margins. No customer data: no name, email, phone or address

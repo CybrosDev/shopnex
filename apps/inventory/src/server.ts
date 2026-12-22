@@ -10,6 +10,7 @@ import { serve } from '@hono/node-server'
 import { createShopnexApp } from '@shopnex/app'
 import { openAppDatabase } from '@shopnex/app/store'
 import { buildApp } from './app'
+import { costAll } from './costing'
 import type { ShopKey } from './db'
 import { driftTimer } from './drift'
 import { oneAtATime, processInbox, pruneInbox } from './inbox'
@@ -59,6 +60,10 @@ setInterval(() => void prune(), 3600_000)
 // Each minute it finishes the setup and checks the stock of the shops that are due
 const checkStock = oneAtATime(driftTimer(database.db, shopFor, APP_URL))
 setInterval(() => void checkStock(), 60_000)
+// Now for what was recorded before the app kept costs, then each minute for returns that waited in vain for their order
+const costStock = oneAtATime(() => costAll(database.db))
+void costStock()
+setInterval(() => void costStock(), 60_000)
 
 const app = buildApp({ shopnex, db: database.db, appUrl: APP_URL, onWebhook: () => void runInbox() })
 

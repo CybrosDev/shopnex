@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 import { and, eq, isNull } from 'drizzle-orm'
 import { adjust, resolveOverwrite } from '../src/adjustments'
+import { WAIT_MS, costVariant, setLayerCost, splitCost } from '../src/costing'
 import { type ShopKey, withShop } from '../src/db'
 import { GIVE_UP_MS, SETTLE_MS, checkDrift } from '../src/drift'
 import type { StoreEvent } from '../src/events'
 import { processInbox, receive } from '../src/inbox'
 import { balance } from '../src/ledger'
 import { pushDue } from '../src/outbox'
-import { movements, outbox, shops, variants } from '../src/schema'
+import { costLayers, layerAllocations, movements, outbox, shops, variants } from '../src/schema'
 import { testDatabase } from './db'
 import { liveStore } from './live-store'
 
@@ -177,6 +178,17 @@ async function run(seed: number): Promise<string[]> {
     }
   }
 
+  // Staff enter and correct costs now and then. Also with its own numbers
+  const costs = generator(seed + 1_000_000)
+  const enterCost = async () => {
+    if (costs(5) > 0) return
+    const layers = await database.db.select().from(costLayers).orderBy(costLayers.seq)
+    const layer = layers[costs(layers.length || 1)]
+    const total = costs(10_000)
+    if (layer)
+      await withShop(database.db, key, (tx) => setLayerCost(tx, key, layer.id, total, { userId: 'u1', reason: 'test' }))
+  }
+
   for (let step = 0; step < STEPS; step++) {
     // Mostly a busy shop, now and then a quiet hour
     clock.at = new Date(+clock.at + 1 + (random(10) === 0 ? random(3 * 3_600_000) : random(20_000)))
@@ -188,6 +200,7 @@ async function run(seed: number): Promise<string[]> {
       else queue.push(event, ...(fate < 15 ? [event] : []))
     }
     if (random(3) === 0) await deliver(random(8))
+    await enterCost()
     if (random(12) === 0) await check()
   }
   fails = undefined
@@ -204,7 +217,38 @@ async function run(seed: number): Promise<string[]> {
     const ledger = await withShop(database.db, key, (tx) => balance(tx, key, id))
     const live = store.stockOf(id) ?? 0
     if (ledger !== live) wrong.push(`${id}: ledger ${ledger}, store ${live}`)
+
+    // Returns without an order no longer wait
+    const later = new Date(Date.now() + WAIT_MS)
+    await withShop(database.db, key, (tx) => costVariant(tx, key, id, later))
+    const layers = await database.db.select().from(costLayers).where(eq(costLayers.variantId, id))
+    const taken = await database.db
+      .select({
+        layerId: layerAllocations.layerId,
+        quantity: layerAllocations.quantity,
+        cost: layerAllocations.costMinor,
+      })
+      .from(layerAllocations)
+      .innerJoin(movements, eq(movements.id, layerAllocations.movementId))
+      .where(eq(movements.variantId, id))
+      .orderBy(layerAllocations.seq)
+    const waiting = taken.filter((a) => a.layerId === null).reduce((sum, a) => sum + a.quantity, 0)
+    const left = layers.reduce((sum, l) => sum + l.remaining, 0)
+    if (left - waiting !== ledger) wrong.push(`${id}: ledger ${ledger}, layers ${left}, waiting ${waiting}`)
+    if (left > 0 && waiting > 0) wrong.push(`${id}: ${waiting} wait while ${left} are left`)
+    for (const l of layers) {
+      const parts = taken.filter((a) => a.layerId === l.id)
+      const quantities = [...parts.map((a) => a.quantity), l.remaining]
+      if (quantities.some((q) => q < 0) || quantities.reduce((a, b) => a + b) !== l.quantity)
+        wrong.push(`${id}: layer ${l.id} of ${l.quantity} has ${quantities.join()}`)
+      const expected = l.totalMinor === null ? quantities.map(() => null) : splitCost(l.totalMinor, quantities)
+      const actual = [...parts.map((a) => a.cost), l.remainingMinor]
+      if (expected.join() !== actual.join())
+        wrong.push(`${id}: layer ${l.id} costs ${actual.join()}, not ${expected.join()}`)
+    }
   }
+  const uncosted = await database.db.$count(movements, eq(movements.costed, false))
+  if (uncosted > 0) wrong.push(`${uncosted} movements are not costed`)
   if (wrong.length > 0 && process.env.AGREEMENT_LOG) wrong.push(...log)
   return wrong
 }

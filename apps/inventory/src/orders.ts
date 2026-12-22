@@ -2,6 +2,7 @@
 // variant of an order, but gives it back once per line, so sales are matched to variants and returns to lines.
 import { type SQL, and, eq, isNotNull, isNull, like, not, notExists, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
+import { costVariant } from './costing'
 import type { ShopKey, Tx } from './db'
 import { type Timed, matchNearest } from './matching'
 import { movements, orderLines, orders } from './schema'
@@ -167,6 +168,8 @@ export async function linkOrders(tx: Tx, key: ShopKey, variantIds: string[]): Pr
         .leftJoin(movements, and(holds('sale_returned'), eq(movements.orderLineId, orderLines.lineId)))
         .where(and(line, isNotNull(cancelledAt), near)),
     )
+    // A return may have waited for its order
+    await costVariant(tx, key, variantId)
   }
 }
 
