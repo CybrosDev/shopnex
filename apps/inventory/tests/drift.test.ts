@@ -9,6 +9,7 @@ import type { StoreEvent } from '../src/events'
 import { processInbox, receive } from '../src/inbox'
 import { balance } from '../src/ledger'
 import { drifts, inbox, movements, orders, outbox, shops, variants } from '../src/schema'
+import { ensureWebhook } from '../src/sync'
 import { testDatabase } from './db'
 import { liveStore } from './live-store'
 
@@ -18,6 +19,7 @@ beforeEach(() => database.reset())
 after(() => database.close())
 
 const t = (seconds: number) => new Date(Date.UTC(2026, 0, 1) + seconds * 1000)
+const APP = 'https://inventory.example.com'
 const MINUTE = 60
 const HOUR = 3600
 const SETTLED = SETTLE_MS / 1000
@@ -789,7 +791,10 @@ test('two shops with the same variants stay apart', async () => {
 test('the timer checks hourly, every 5 minutes while something differs, and a refusing shop does not stop others', async () => {
   const names = ['a', 'b', 'c', 'd', 'e']
   const stores = new Map<string, Awaited<ReturnType<typeof open>>>()
-  for (const name of names) stores.set(name, await open({ v1: 10 }, name))
+  for (const name of names) {
+    stores.set(name, await open({ v1: 10 }, name))
+    await ensureWebhook(stores.get(name)!.shop, APP)
+  }
   await setState({ ...stores.get('e')!.key }, 'syncing')
   stores.get('d')!.setStock('v1', 11)
   // Something differs in the refusing shops too: they still wait an hour
@@ -815,6 +820,7 @@ test('the timer checks hourly, every 5 minutes while something differs, and a re
       answers[shopId]?.()
       return Promise.resolve(stores.get(shopId)!.shop)
     },
+    APP,
     () => now,
   )
   const at = async (seconds: number) => {
@@ -824,17 +830,60 @@ test('the timer checks hourly, every 5 minutes while something differs, and a re
     await tick()
     return asked.sort().join('')
   }
-  assert.equal(await at(HOUR), 'abcd')
+  assert.equal(await at(HOUR), 'abcde')
   assert.equal(await at(HOUR + 4 * MINUTE), '')
   assert.equal(await at(HOUR + 5 * MINUTE), 'd')
   assert.equal(await at(HOUR + 59 * MINUTE), 'd')
-  assert.equal(await at(2 * HOUR), 'abc')
+  assert.equal(await at(2 * HOUR), 'abce')
   assert.equal((await stores.get('d')!.drift())?.difference, 1)
   // A refused read counts too, also while a difference is open
   stores.get('d')!.shop.admin.fetch = () => Promise.resolve(Response.json({}, { status: 403 }))
   assert.equal(await at(2 * HOUR + 10 * MINUTE), 'd')
   assert.equal(await at(2 * HOUR + 30 * MINUTE), '')
   delete answers.a
-  assert.equal(await at(3 * HOUR), 'abc')
+  assert.equal(await at(3 * HOUR), 'abce')
   assert.equal(await at(3 * HOUR + 10 * MINUTE), 'ad')
+})
+
+test('the timer alone finishes a setup that was cut short, trying every 5 minutes', async () => {
+  const s = await open({ v1: 10 })
+  await setState(s.key, 'syncing')
+  s.setStock('v1', 7)
+  const { fetch } = s.shop.admin
+  s.shop.admin.fetch = () => Promise.resolve(Response.json({}, { status: 500 }))
+  const state = async () => (await database.db.select().from(shops))[0]?.syncState
+  const tick = driftTimer(
+    database.db,
+    () => Promise.resolve(s.shop),
+    APP,
+    () => s.clock.at,
+  )
+  const at = async (seconds: number) => {
+    s.clock.at = t(seconds)
+    await tick()
+    return [await state(), await s.bal()]
+  }
+  assert.deepEqual(await at(HOUR), ['syncing', 10])
+  s.shop.admin.fetch = fetch
+  assert.deepEqual(await at(HOUR + 4 * MINUTE), ['syncing', 10])
+  assert.deepEqual(await at(HOUR + 5 * MINUTE), ['ready', 7])
+})
+
+test('the timer subscribes a ready shop again whose subscription is gone, and reads it again', async () => {
+  const s = await open({ v1: 10 })
+  s.setStock('v1', 7)
+  s.clock.at = t(HOUR)
+  assert.equal(s.webhooks.length, 0)
+  await driftTimer(
+    database.db,
+    () => Promise.resolve(s.shop),
+    APP,
+    () => s.clock.at,
+  )()
+  assert.deepEqual(
+    s.webhooks.map((w) => [w.url, w.active]),
+    [[`${APP}/shopnex/webhook`, true]],
+  )
+  assert.equal((await database.db.select().from(shops))[0]?.syncState, 'ready')
+  assert.equal(await s.bal(), 7)
 })

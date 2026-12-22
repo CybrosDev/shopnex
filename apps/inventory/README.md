@@ -42,7 +42,13 @@ The app refuses to start without `APP_DATABASE_URL`. It never uses the store's `
    adjusting off.
 2. Create the database and its user in Postgres, empty (the app creates its tables when it starts):
    `CREATE USER inventory PASSWORD '<password>'; CREATE DATABASE inventory OWNER inventory;`
-3. Register the app (above), then set the variables in Dokploy: Compose Path `./deploy/inventory/docker-compose.yml`.
+   Postgres must accept connections from containers: listen on the Docker gateway and allow them in `pg_hba.conf`, as the
+   header of `deploy/getstore/docker-compose.dokploy.yml` explains.
+3. Register the app (above). In Dokploy, create a Compose service from this repo with Compose Path
+   `./deploy/inventory/docker-compose.yml`, and set the variables. Then add a domain for the service `inventory`, port
+   5400, with HTTPS. It must be the address in `INVENTORY_APP_URL`.
+   The server must be able to pull the image, and a new GHCR package may be private: make the package public, or add
+   registry credentials for `ghcr.io` in Dokploy.
 4. Deploy. Open the app from Apps in the admin and install it for the shop. The first read of a large shop takes a while.
 
 The image is `ghcr.io/cybrosdev/getstore-inventory`, built from `main` by `.github/workflows/inventory-image.yaml`. The
@@ -60,6 +66,9 @@ Set `INVENTORY_VERSION=sha-<commit>` (the build to go back to; every build is ta
 follow `main` again. New migrations are not undone: restore the backup too if a migration must be reverted.
 
 ## Try it locally
+
+Register the app in your local store first (above), with the App URL `http://localhost:5400`: the app also needs
+`INVENTORY_CLIENT_ID` and `INVENTORY_APP_KEY`. Put them in the root `.env`, then:
 
 ```sh
 INVENTORY_APP_URL=http://localhost:5400 APP_DATABASE_URL=pglite:.data/inventory pnpm dev

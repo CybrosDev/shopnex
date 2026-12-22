@@ -56,8 +56,8 @@ const sendChanges = oneAtATime(() => pushDue(database.db, shopFor))
 setInterval(() => void sendChanges(), 5000)
 const prune = oneAtATime(() => pruneInbox(database.db))
 setInterval(() => void prune(), 3600_000)
-// Each minute it checks the stock of the shops that are due
-const checkStock = oneAtATime(driftTimer(database.db, shopFor))
+// Each minute it finishes the setup and checks the stock of the shops that are due
+const checkStock = oneAtATime(driftTimer(database.db, shopFor, APP_URL))
 setInterval(() => void checkStock(), 60_000)
 
 const app = buildApp({ shopnex, db: database.db, appUrl: APP_URL, onWebhook: () => void runInbox() })

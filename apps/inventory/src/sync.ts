@@ -1,5 +1,5 @@
 // Sets a shop up: subscribes to its events, then reads its products and records what is in stock. Events wait in the
-// inbox until that is done. Safe to repeat: installing, the first page load and every later one all call `setUp`.
+// inbox until that is done. Safe to repeat: installing, every load of the overview and the timer all call `setUp`.
 // After a reinstall the products are read again, as nothing told us what changed in between.
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNull } from 'drizzle-orm'

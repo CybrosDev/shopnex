@@ -12,7 +12,7 @@ import { reasonOf } from './inbox'
 import { log } from './log'
 import { type StoreOrder, linkOrders, saveOrder, unexplainedOrderGroups } from './orders'
 import { drifts, inbox, movements, orders, outbox, shops, variants } from './schema'
-import { CLOCK_TOLERANCE_MS, onePerShop, readProducts, saveVariant } from './sync'
+import { CLOCK_TOLERANCE_MS, onePerShop, readProducts, saveVariant, setUp } from './sync'
 
 /** A shorter difference may be a webhook on its way */
 export const SETTLE_MS = 5 * 60_000
@@ -368,12 +368,14 @@ const isRefusal = (error: unknown): boolean => {
 }
 
 /**
- * A job to run every minute or so: checks the ready shops that are due. That is each hour, or every 5 minutes while
- * something differs. A shop that refuses the app is asked again after an hour.
+ * A job to run every minute or so: sets up the shops that are due, then checks their stock. That is each hour, or every
+ * 5 minutes while something differs or the shop is not ready. A shop that refuses the app is asked again after an hour.
+ * The setup resumes one that was cut short, and repairs the subscription, without anyone opening the app.
  */
 export function driftTimer(
   db: Db,
   shopFor: (key: ShopKey) => Promise<ShopContext>,
+  appUrl: string,
   clock = () => new Date(),
 ): () => Promise<void> {
   const last = new Map<string, { at: Date; refused: boolean }>()
@@ -382,22 +384,28 @@ export function driftTimer(
       .select({ one: sql`1` })
       .from(drifts)
       .where(and(eq(drifts.instance, shops.instance), eq(drifts.shopId, shops.shopId)))
-    const ready = await db
-      .select({ instance: shops.instance, shopId: shops.shopId, differs: sql<boolean>`exists (${differs})` })
+    const all = await db
+      .select({
+        instance: shops.instance,
+        shopId: shops.shopId,
+        soon: sql<boolean>`${shops.syncState} <> 'ready' or exists (${differs})`,
+      })
       .from(shops)
-      .where(eq(shops.syncState, 'ready'))
-    for (const { differs, ...key } of ready) {
+    for (const { soon, ...key } of all) {
       const id = `${key.instance}|${key.shopId}`
       const before = last.get(id)
       const now = clock()
-      if (before && +now - +before.at < (differs && !before.refused ? SETTLE_MS : HOUR_MS)) continue
+      if (before && +now - +before.at < (soon && !before.refused ? SETTLE_MS : HOUR_MS)) continue
       let refused = false
       try {
-        await checkDrift(db, await shopFor(key), now)
+        const shop = await shopFor(key)
+        await setUp(db, shop, appUrl)
+        // The setup may have taken minutes
+        await checkDrift(db, shop, clock())
       } catch (error) {
         refused = isRefusal(error)
         if (refused) log.info(key, 'The store refuses the app, its stock is checked again in an hour')
-        else log.error({ err: error, ...key }, 'Stock check failed')
+        else log.error({ err: error, ...key }, 'Setup or stock check failed')
       }
       last.set(id, { at: now, refused })
     }
