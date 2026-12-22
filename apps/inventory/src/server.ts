@@ -10,10 +10,12 @@ import { serve } from '@hono/node-server'
 import { createShopnexApp } from '@shopnex/app'
 import { openAppDatabase } from '@shopnex/app/store'
 import { buildApp } from './app'
+import type { ShopKey } from './db'
 import { driftTimer } from './drift'
 import { oneAtATime, processInbox, pruneInbox } from './inbox'
 import { log } from './log'
 import { migrationsFolder } from './migrations'
+import { pushDue } from './outbox'
 import { SCHEMA } from './schema'
 import { setUp } from './sync'
 
@@ -49,10 +51,13 @@ const runInbox = oneAtATime(async () => {
   while ((await processInbox(database.db, BATCH)) === BATCH);
 })
 setInterval(() => void runInbox(), 2000)
+const shopFor = (key: ShopKey) => shopnex.forShop(key.instance, key.shopId)
+const sendChanges = oneAtATime(() => pushDue(database.db, shopFor))
+setInterval(() => void sendChanges(), 5000)
 const prune = oneAtATime(() => pruneInbox(database.db))
 setInterval(() => void prune(), 3600_000)
 // Each minute it checks the stock of the shops that are due
-const checkStock = oneAtATime(driftTimer(database.db, (key) => shopnex.forShop(key.instance, key.shopId)))
+const checkStock = oneAtATime(driftTimer(database.db, shopFor))
 setInterval(() => void checkStock(), 60_000)
 
 const app = buildApp({ shopnex, db: database.db, appUrl: APP_URL, onWebhook: () => void runInbox() })

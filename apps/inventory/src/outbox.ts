@@ -1,0 +1,250 @@
+// Stock changes that the app asks of the store. A change is stored first and sent afterwards, outside any transaction,
+// so a crash or a lost answer loses nothing: it is sent again under the same id, which the store applies only once. The
+// ledger hears of it when the store has said yes, in the transaction that marks the change as done.
+import { randomUUID } from 'node:crypto'
+import { and, asc, eq, isNull, lte } from 'drizzle-orm'
+import type { ShopContext } from '@shopnex/app'
+import { type Db, type ShopKey, type Tx, withShop } from './db'
+import { applyAdjusted, reviewReadings } from './events'
+import { type NewMovement, postEvent, setLive } from './ledger'
+import { log } from './log'
+import { movements, outbox } from './schema'
+import { text } from './text'
+
+type Row = typeof outbox.$inferSelect
+export type Kind = 'adjustment' | 'restore'
+/** NOT_FOUND, NOT_TRACKED and INSUFFICIENT_STOCK are the store's. INVALID: it did not accept the request as such */
+export type Refusal = 'NOT_FOUND' | 'NOT_TRACKED' | 'INSUFFICIENT_STOCK' | 'INVALID'
+export type PushResult = {
+  status: 'done' | 'refused' | 'pending'
+  refusal?: Refusal
+  /** What the store had when it refused with INSUFFICIENT_STOCK. Only known to the call that sent the request */
+  available?: number
+}
+type Result = { inventoryQuantity: number; updatedAt: Date }
+type Answer =
+  | { status: 'done'; result: Result }
+  | { status: 'refused'; refusal: Refusal; available?: number }
+  /** No clear answer: the store may or may not have applied it */
+  | { status: 'unknown'; error?: unknown; httpStatus?: number }
+
+const RETRY_SECONDS = [5, 30, 120, 600]
+const NO_VARIANT = '00000000-0000-0000-0000-000000000000'
+
+const ofRow = (key: ShopKey, id: string) =>
+  and(eq(outbox.instance, key.instance), eq(outbox.shopId, key.shopId), eq(outbox.id, id))
+
+/** Stores a change to send. The same id twice does nothing, unless the store refused it: then it is queued as given now */
+export async function enqueue(
+  tx: Tx,
+  key: ShopKey,
+  row: {
+    id: string
+    variantId: string
+    delta: number
+    startTracking?: boolean
+    kind: Kind
+    detail: Record<string, unknown>
+    movementId?: string
+    userId: string
+  },
+): Promise<void> {
+  const { id, ...rest } = row
+  await tx
+    .insert(outbox)
+    .values({ ...row, instance: key.instance, shopId: key.shopId })
+    .onConflictDoUpdate({
+      target: outbox.id,
+      set: { ...rest, status: 'pending', refusal: null, attempts: 0, nextAttemptAt: new Date() },
+      setWhere: and(ofRow(key, id), eq(outbox.status, 'refused')),
+    })
+}
+
+/** Records a change that the store applied, from its answer */
+async function postChange(
+  tx: Tx,
+  key: ShopKey,
+  row: Row,
+  { updatedAt: liveAt }: Result,
+  m: Pick<NewMovement, 'type' | 'note'>,
+): Promise<void> {
+  const { variantId, delta: quantity } = row
+  const source = `outbox:${row.id}`
+  const userId = row.userId ?? undefined
+  if (!(await postEvent(tx, key, { ...m, variantId, quantity, source, userId, liveAt }))) {
+    const [movement] = await tx
+      .select({ id: movements.id })
+      .from(movements)
+      .where(and(eq(movements.instance, key.instance), eq(movements.shopId, key.shopId), eq(movements.source, source)))
+    await setLive(tx, key, movement!.id, liveAt)
+  }
+  await reviewReadings(tx, key, variantId, liveAt)
+}
+
+/** What each kind of change does to the ledger once the store applied it */
+export const onDone: Record<Kind, (tx: Tx, key: ShopKey, row: Row, result: Result) => Promise<void>> = {
+  adjustment: (tx, key, row, result) =>
+    postChange(tx, key, row, result, row.detail as Pick<NewMovement, 'type' | 'note'>),
+  async restore(tx, key, row, result) {
+    await postChange(tx, key, row, result, { type: 'store_edit', note: text.notes.restored })
+    await tx
+      .update(movements)
+      .set({ resolution: 'restored' })
+      .where(
+        and(
+          eq(movements.instance, key.instance),
+          eq(movements.shopId, key.shopId),
+          eq(movements.id, row.movementId!),
+          isNull(movements.resolution),
+        ),
+      )
+  },
+}
+
+/** One request to the store's adjust-stock route (modules/api/src/getstore/adjust-stock.ts). Never throws */
+async function send(
+  shop: ShopContext,
+  variantId: string,
+  body: { adjustmentId: string; delta: number; startTracking?: boolean },
+): Promise<Answer> {
+  let httpStatus: number | undefined
+  try {
+    const response = await shop.admin.fetch(`/variants/${encodeURIComponent(variantId)}/adjust-stock`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    httpStatus = response.status
+    const answer = (await response.json().catch(() => null)) as {
+      inventoryQuantity?: number
+      updatedAt?: string
+      message?: string
+      data?: { code?: string; available?: number }
+    } | null
+    if (response.ok) {
+      const { inventoryQuantity } = answer ?? {}
+      const updatedAt = new Date(answer?.updatedAt ?? NaN)
+      if (Number.isInteger(inventoryQuantity) && !Number.isNaN(+updatedAt))
+        return { status: 'done', result: { inventoryQuantity: inventoryQuantity!, updatedAt } }
+    }
+    if (httpStatus === 400) return { status: 'refused', refusal: 'INVALID' }
+    // Another 404 is of a store without the route, or of a proxy while the store restarts
+    if (httpStatus === 404 && String(answer?.message).includes('Variant not found'))
+      return { status: 'refused', refusal: 'NOT_FOUND' }
+    const code = answer?.data?.code
+    if (httpStatus === 409 && code === 'NOT_TRACKED') return { status: 'refused', refusal: code }
+    if (httpStatus === 409 && code === 'INSUFFICIENT_STOCK')
+      return { status: 'refused', refusal: code, available: answer?.data?.available }
+    return { status: 'unknown', httpStatus }
+  } catch (error) {
+    return { status: 'unknown', error, httpStatus }
+  }
+}
+
+/** Whether the store has the route, asked with a variant that no store has. Undefined when the answer does not tell */
+export async function probeAdjust(shop: ShopContext): Promise<boolean | undefined> {
+  const answer = await send(shop, NO_VARIANT, { adjustmentId: randomUUID(), delta: 1 })
+  if (answer.status === 'refused' && answer.refusal === 'NOT_FOUND') return true
+  return answer.status === 'unknown' && !answer.error && answer.httpStatus === 404 ? false : undefined
+}
+
+const last = new Map<string, Promise<unknown>>()
+/** Runs the jobs of a shop one after another */
+function inTurn<T>(key: ShopKey, job: () => Promise<T>): Promise<T> {
+  const id = `${key.instance}|${key.shopId}`
+  const run = (last.get(id) ?? Promise.resolve()).then(job)
+  const settled: Promise<unknown> = run
+    .catch(() => undefined)
+    .then(() => {
+      if (last.get(id) === settled) last.delete(id)
+    })
+  last.set(id, settled)
+  return run
+}
+
+/** Sends a stored change now, and records the answer. One that was answered before is not sent again */
+export const push = (db: Db, shop: ShopContext, id: string, now = new Date()): Promise<PushResult> =>
+  inTurn(shop, () => sendRow(db, shop, id, now))
+
+async function sendRow(db: Db, shop: ShopContext, id: string, now: Date): Promise<PushResult> {
+  const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
+  const [row] = await db.select().from(outbox).where(ofRow(key, id))
+  if (!row) throw new Error('No such stock change')
+  if (row.status !== 'pending') return { status: row.status, ...(row.refusal && { refusal: row.refusal as Refusal }) }
+
+  const { variantId, delta, startTracking } = row
+  const answer = await send(shop, variantId, { adjustmentId: id, delta, startTracking })
+  if (answer.status === 'unknown') {
+    log.warn({ ...key, id, err: answer.error, status: answer.httpStatus }, 'Stock change not confirmed, will try again')
+    await postpone(db, key, row, now)
+    return { status: 'pending' }
+  }
+  if (answer.status === 'refused') {
+    const { refusal, available } = answer
+    await db
+      .update(outbox)
+      .set({ status: 'refused', refusal })
+      .where(and(ofRow(key, id), eq(outbox.status, 'pending')))
+    return { status: 'refused', refusal, ...(available !== undefined && { available }) }
+  }
+  const { result } = answer
+  await withShop(db, key, async (tx, { syncState }) => {
+    const [pending] = await tx
+      .update(outbox)
+      .set({ status: 'done' })
+      .where(and(ofRow(key, id), eq(outbox.status, 'pending')))
+      .returning({ id: outbox.id })
+    if (!pending) return
+    await onDone[row.kind as Kind](tx, key, row, result)
+    // The read of the products skips a variant with newer news than its own. The webhook, which waits for it, does this too
+    if (syncState === 'ready') await applyAdjusted(tx, key, variantId, result.inventoryQuantity, result.updatedAt)
+  })
+  return { status: 'done' }
+}
+
+const postpone = (db: Db, key: ShopKey, { id, attempts }: Pick<Row, 'id' | 'attempts'>, now: Date) =>
+  db
+    .update(outbox)
+    .set({
+      attempts: attempts + 1,
+      nextAttemptAt: new Date(+now + RETRY_SECONDS[Math.min(attempts, RETRY_SECONDS.length - 1)]! * 1000),
+    })
+    .where(and(ofRow(key, id), eq(outbox.status, 'pending')))
+
+/** Sends the changes that are due, the shops side by side. Returns how many of them are done */
+export async function pushDue(
+  db: Db,
+  shopFor: (key: ShopKey) => Promise<ShopContext>,
+  now = new Date(),
+): Promise<number> {
+  const due = await db
+    .select({ instance: outbox.instance, shopId: outbox.shopId, id: outbox.id, attempts: outbox.attempts })
+    .from(outbox)
+    .where(and(eq(outbox.status, 'pending'), lte(outbox.nextAttemptAt, now)))
+    .orderBy(asc(outbox.nextAttemptAt))
+  const shops = new Map<string, typeof due>()
+  for (const row of due) {
+    const id = `${row.instance}|${row.shopId}`
+    shops.set(id, [...(shops.get(id) ?? []), row])
+  }
+  const counts = await Promise.all(
+    [...shops.values()].map(async (rows) => {
+      let done = 0
+      for (const { id, attempts, ...key } of rows) {
+        try {
+          const shop = await shopFor(key)
+          const { status } = await push(db, shop, id, now)
+          if (status === 'done') done++
+          // The store is probably down: the others stay due, for the next run
+          if (status === 'pending') break
+        } catch (error) {
+          log.error({ err: error, ...key, id }, 'Stock change failed, it will be tried again')
+          await postpone(db, key, { id, attempts }, now)
+          break
+        }
+      }
+      return done
+    }),
+  )
+  return counts.reduce((sum, n) => sum + n, 0)
+}

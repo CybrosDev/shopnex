@@ -7,7 +7,16 @@ import { type FakeShopOptions, fakeShop, order, product, variant } from './fake-
 
 export function liveStore(options: FakeShopOptions = {}) {
   const clock = { at: new Date(Date.UTC(2026, 0, 1)) }
-  const fake = fakeShop({ ...options, now: () => clock.at })
+  const fake = fakeShop({
+    ...options,
+    now: () => clock.at,
+    adjusted: ({ variantId, adjustmentId, delta, updatedAt }) => {
+      const { sku, inventoryQuantity } = variantOf(variantId)
+      const productId = productOf(variantId)!.id
+      const change = { inventoryQuantity, change: delta, reason: 'edit', adjustmentId, updatedAt }
+      emit('inventory.updated', { variantId, productId, sku, ...change })
+    },
+  })
   const { products, orders } = fake
   const sent: StoreEvent[] = []
   let events = 0

@@ -77,9 +77,7 @@ async function applyStock(tx: Tx, key: ShopKey, event: StoreEvent, data: StockEv
       .from(movements)
       .where(and(ofShop(key), eq(movements.source, `outbox:${data.adjustmentId}`)))
     if (movement) await setLive(tx, key, movement.id, at)
-    // It started tracking when that is all there is to its number. Otherwise we have yet to hear of the start
-    if (row && isCurrent(row, at) && (row.tracked || quantity === (await balanceAt(tx, key, variantId, at))))
-      await setVariant(tx, key, variantId, { ...state, tracked: true })
+    await applyAdjusted(tx, key, variantId, quantity!, at, data.sku)
   } else if (data.reason === 'edit') {
     await applyEdit(tx, key, row, data, at, source)
   } else {
@@ -108,6 +106,22 @@ async function applyStock(tx: Tx, key: ShopKey, event: StoreEvent, data: StockEv
     await linkOrders(tx, key, [variantId])
   }
   await reviewReadings(tx, key, variantId, at)
+}
+
+/** Brings a variant up to date with a change that this app asked for, unless there is newer news of it */
+export async function applyAdjusted(
+  tx: Tx,
+  key: ShopKey,
+  variantId: string,
+  quantity: number,
+  at: Date,
+  sku?: string | null,
+): Promise<void> {
+  const row = await findVariant(tx, key, variantId)
+  if (!row || !isCurrent(row, at)) return
+  // It started tracking when that is all there is to its number. Otherwise we have yet to hear of the start
+  if (row.tracked || quantity === (await balanceAt(tx, key, variantId, at)))
+    await setVariant(tx, key, variantId, { sku, tracked: true, liveQuantity: quantity, stateAt: at })
 }
 
 /** A sale that was already recovered from its order is only linked to its event */

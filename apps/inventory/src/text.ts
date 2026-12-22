@@ -25,6 +25,23 @@ export const text = {
   notes: {
     stoppedTracking: 'Stopped tracking',
     whileUninstalled: 'While uninstalled',
+    restored: 'Restored',
+  },
+  input: {
+    quantity: 'Enter a whole number that is not zero.',
+    negativeQuantity: 'Enter a number above zero.',
+    largeQuantity: 'Enter at most 1,000,000 units.',
+    price: 'Enter a price, such as 1,250.',
+  },
+  adjust: {
+    unknownReason: 'Choose a reason.',
+    onlyReduces: 'This reason can only reduce stock.',
+    onlyAdds: 'This reason can only add stock.',
+    unavailable: 'This store does not support changing stock from this app yet.',
+  },
+  review: {
+    settled: 'This was already settled. Reload the page.',
+    restoring: 'The units are being restored.',
   },
   settings: {
     subtitle: 'How this app works for your shop',

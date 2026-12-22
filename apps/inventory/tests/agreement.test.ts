@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
+import { adjust, resolveOverwrite } from '../src/adjustments'
 import { type ShopKey, withShop } from '../src/db'
 import { GIVE_UP_MS, SETTLE_MS, checkDrift } from '../src/drift'
 import type { StoreEvent } from '../src/events'
 import { processInbox, receive } from '../src/inbox'
 import { balance } from '../src/ledger'
-import { shops } from '../src/schema'
+import { pushDue } from '../src/outbox'
+import { movements, outbox, shops, variants } from '../src/schema'
 import { testDatabase } from './db'
 import { liveStore } from './live-store'
 
@@ -25,9 +28,14 @@ const generator = (seed: number) => (below: number) => {
 const STEPS = 300
 // AGREEMENT_SEEDS=1-200 runs others. In 17 a variant is known only from its sales, in 132 it is tracked on neither side
 const range = process.env.AGREEMENT_SEEDS?.split('-').map(Number)
+// Those two run without changes from the app, which would make them take another course
 const seeds = range ? Array.from({ length: range[1]! - range[0]! + 1 }, (_, i) => range[0]! + i) : [1, 17, 132]
+const withoutApp = range ? [] : [17, 132]
 
-/** 300 random steps of a store whose webhooks come late, in any order, twice or not at all */
+/**
+ * 300 random steps of a store whose webhooks come late, in any order, twice or not at all, while staff change its stock
+ * from the app, whose requests and their answers get lost
+ */
 async function run(seed: number): Promise<string[]> {
   await database.reset()
   const random = generator(seed)
@@ -41,7 +49,7 @@ async function run(seed: number): Promise<string[]> {
   const everyone = new Set<string>()
   const log: string[] = []
   const name = () => {
-    const id = `v${everyone.size + 1}`
+    const id = `00000000-0000-4000-8000-${String(everyone.size + 1).padStart(12, '0')}`
     everyone.add(id)
     return id
   }
@@ -121,10 +129,59 @@ async function run(seed: number): Promise<string[]> {
     await checkDrift(database.db, store.shop, clock.at)
   }
 
+  // Its own numbers, so that it does not change what the store does
+  const chance = generator(-seed)
+  // An hour later each time, so that every retry is due
+  let later = Date.now()
+  const send = () => pushDue(database.db, async () => store.shop, new Date((later += 3_600_000)))
+  let fails: 'before' | 'after' | undefined
+  const { admin } = store.shop
+  const request = admin.fetch
+  admin.fetch = (path, init) => {
+    if (fails && path.endsWith('/adjust-stock')) {
+      store.hooks.failNext(fails)
+      fails = undefined
+    }
+    return request(path, init)
+  }
+  const useApp = async () => {
+    clock.at = new Date(+clock.at + 1)
+    const kind = chance(12)
+    if (kind > 3) return
+    fails = (['before', 'after'] as const)[chance(5)]
+    const lost = fails ? `fails ${fails}` : ''
+    if (kind === 0) {
+      log.push(`  send changes ${await send()} ${lost}`)
+    } else if (kind === 1) {
+      const reviews = await database.db
+        .select()
+        .from(movements)
+        .where(and(eq(movements.review, 'possible_overwrite'), isNull(movements.resolution)))
+        .orderBy(movements.seq)
+      const open = reviews[chance(reviews.length || 1)]
+      if (!open) return
+      const result = await resolveOverwrite(database.db, store.shop, open.id, 'restore', 'u1')
+      log.push(`  restore ${open.variantId} ${open.quantity} ${JSON.stringify(result)} ${lost}`)
+    } else {
+      const known = await database.db
+        .select()
+        .from(variants)
+        .where(isNull(variants.removedAt))
+        .orderBy(variants.variantId)
+      if (known.length === 0) return
+      const { variantId } = known[chance(known.length)]!
+      const quantity = (1 + chance(5)) * (chance(2) ? 1 : -1)
+      const change = { requestId: randomUUID(), variantId, quantity, reason: 'recount', userId: 'u1' } as const
+      const result = await adjust(database.db, store.shop, change)
+      log.push(`  adjust ${variantId} ${quantity} ${JSON.stringify(result)} ${lost}`)
+    }
+  }
+
   for (let step = 0; step < STEPS; step++) {
     // Mostly a busy shop, now and then a quiet hour
     clock.at = new Date(+clock.at + 1 + (random(10) === 0 ? random(3 * 3_600_000) : random(20_000)))
     log.push(`${clock.at.toISOString()} ${act()}`)
+    if (!withoutApp.includes(seed)) await useApp()
     for (const event of sent.splice(0)) {
       const fate = random(100)
       if (fate < 5) log.push(`  lose ${event.id} ${event.type}`)
@@ -133,6 +190,9 @@ async function run(seed: number): Promise<string[]> {
     if (random(3) === 0) await deliver(random(8))
     if (random(12) === 0) await check()
   }
+  fails = undefined
+  while ((await database.db.$count(outbox, eq(outbox.status, 'pending'))) > 0) await send()
+  queue.push(...sent.splice(0))
   await deliver(queue.length)
   for (const wait of [SETTLE_MS, SETTLE_MS, GIVE_UP_MS]) {
     clock.at = new Date(+clock.at + wait)

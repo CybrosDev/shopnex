@@ -90,6 +90,8 @@ export type FakeShopOptions = {
   channels?: Row[]
   /** The store's clock: the `date` header of product pages, the time of adjustments and of subscriptions */
   now?: () => Date
+  /** Called after adjust-stock changed a variant, for the webhook that the store sends then */
+  adjusted?: (change: { variantId: string; adjustmentId: string; delta: number; updatedAt: string }) => void
 }
 
 export function fakeShop(opts: FakeShopOptions = {}) {
@@ -142,6 +144,7 @@ export function fakeShop(opts: FakeShopOptions = {}) {
     const at = now().toISOString()
     remembered.push({ id: body.adjustmentId, q: v.inventoryQuantity, at })
     remembered.splice(0, Math.max(0, remembered.length - REMEMBERED))
+    opts.adjusted?.({ variantId, adjustmentId: body.adjustmentId, delta: body.delta, updatedAt: at })
     return { status: 200, body: { inventoryQuantity: v.inventoryQuantity, applied: true, updatedAt: at } }
   }
 

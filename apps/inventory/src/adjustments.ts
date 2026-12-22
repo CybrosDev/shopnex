@@ -1,0 +1,97 @@
+// What staff do to the stock from the app: changes with a reason, and settling an edit that undid other changes.
+import { and, eq, sql } from 'drizzle-orm'
+import type { ShopContext } from '@shopnex/app'
+import { type Db, type ShopKey, withShop } from './db'
+import { InputError } from './input'
+import type { AdjustReason } from './ledger'
+import { type PushResult, enqueue, push } from './outbox'
+import { movements, outbox } from './schema'
+import { text } from './text'
+
+/** Which way each reason may change the stock. 0: both */
+const DIRECTION: Record<AdjustReason, -1 | 0 | 1> = {
+  damaged: -1,
+  lost: -1,
+  internal_use: -1,
+  found: 1,
+  customer_return: 1,
+  recount: 0,
+}
+
+/** Changes the store's stock. Throws an InputError, with nothing stored, for what makes no sense. A repeated `requestId` changes it once */
+export async function adjust(
+  db: Db,
+  shop: ShopContext,
+  input: {
+    requestId: string
+    variantId: string
+    quantity: number
+    reason: AdjustReason
+    note?: string
+    userId: string
+  },
+): Promise<PushResult> {
+  const { requestId: id, variantId, quantity: delta, reason, note, userId } = input
+  if (!Object.hasOwn(DIRECTION, reason)) throw new InputError(text.adjust.unknownReason)
+  if (!Number.isInteger(delta) || delta === 0) throw new InputError(text.input.quantity)
+  if (DIRECTION[reason] * delta < 0) throw new InputError(delta > 0 ? text.adjust.onlyReduces : text.adjust.onlyAdds)
+  const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
+  await withShop(db, key, async (tx, { canAdjust }) => {
+    if (!canAdjust) throw new InputError(text.adjust.unavailable)
+    await enqueue(tx, key, { id, variantId, delta, kind: 'adjustment', detail: { type: reason, note }, userId })
+  })
+  return push(db, shop, id)
+}
+
+/**
+ * Settles an edit that may have undone other changes: `restore` gives the store what the edit took, `keep` leaves it.
+ * Null when nothing had to be sent. Throws an InputError when there is nothing to settle, or it was settled the other way.
+ */
+export async function resolveOverwrite(
+  db: Db,
+  shop: ShopContext,
+  movementId: string,
+  action: 'restore' | 'keep',
+  userId: string,
+): Promise<PushResult | null> {
+  const key: ShopKey = { instance: shop.instance, shopId: shop.shopId }
+  const ours = and(eq(movements.instance, key.instance), eq(movements.shopId, key.shopId))
+  const settled = await withShop(db, key, async (tx, { canAdjust }): Promise<PushResult | null | undefined> => {
+    const [edit] = await tx
+      .select()
+      .from(movements)
+      .where(and(ours, eq(movements.id, movementId), eq(movements.review, 'possible_overwrite')))
+    if (!edit) throw new InputError(text.review.settled)
+    if (edit.resolution === 'restored' && action === 'restore') return { status: 'done' }
+    if (edit.resolution === 'kept' && action === 'keep') return null
+    if (edit.resolution) throw new InputError(text.review.settled)
+
+    if (action === 'keep') {
+      const sending = and(
+        eq(outbox.instance, key.instance),
+        eq(outbox.shopId, key.shopId),
+        eq(outbox.id, movementId),
+        eq(outbox.status, 'pending'),
+      )
+      if ((await tx.$count(outbox, sending)) > 0) throw new InputError(text.review.restoring)
+      await tx
+        .update(movements)
+        .set({ resolution: 'kept' })
+        .where(and(ours, eq(movements.id, movementId)))
+      return null
+    }
+    if (!canAdjust) throw new InputError(text.adjust.unavailable)
+    // An overwritten change that we heard of after the edit is in its corrections, not in its own quantity
+    const [late] = await tx
+      .select({ quantity: sql`coalesce(sum(${movements.quantity}), 0)`.mapWith(Number) })
+      .from(movements)
+      .where(and(ours, eq(movements.correctsId, movementId)))
+    const delta = -(edit.quantity + late!.quantity)
+    if (delta === 0) throw new InputError(text.review.settled)
+    // The movement's id, so that a second click is the same change
+    const { variantId } = edit
+    await enqueue(tx, key, { id: movementId, variantId, delta, kind: 'restore', detail: {}, movementId, userId })
+    return undefined
+  })
+  return settled === undefined ? push(db, shop, movementId) : settled
+}

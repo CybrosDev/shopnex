@@ -7,6 +7,7 @@ import { type ShopContext, ShopnexError } from '@shopnex/app'
 import { type Db, type ShopKey, type Tx, withShop } from './db'
 import { type StoreProduct, applyRemovedVariant, stopTracking } from './events'
 import { postReading } from './ledger'
+import { probeAdjust } from './outbox'
 import { shops, variants } from './schema'
 import { text } from './text'
 
@@ -105,9 +106,10 @@ async function sync(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
     ),
   )
 
-  const [{ name, currency }, channels] = await Promise.all([
+  const [{ name, currency }, channels, canAdjust] = await Promise.all([
     shop.admin.api.get('/shop'),
     shop.admin.api.get('/channels'),
+    probeAdjust(shop),
   ])
   const runId = await withShop(db, key, async (tx, row) => {
     const ready = row.syncState === 'ready'
@@ -115,7 +117,7 @@ async function sync(db: Db, shop: ShopContext, appUrl: string): Promise<void> {
     const names = { ...row.channels, ...Object.fromEntries(channels.map((c) => [c.id, c.name])) }
     await tx
       .update(shops)
-      .set({ name, currency, channels: names, syncState: ready ? 'ready' : 'syncing', syncRunId: runId })
+      .set({ name, currency, canAdjust, channels: names, syncState: ready ? 'ready' : 'syncing', syncRunId: runId })
       .where(ofShop(shops, key))
     return ready ? null : runId
   })
