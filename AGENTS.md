@@ -31,6 +31,8 @@ only ones allowed:
 | `apps/admin-ui/src/routes/admin/route.tsx` | Links our stylesheet, so it loads on admin pages only (a `?url` import and a `links` entry)             |
 | `apps/admin-ui/vite.config.ts`             | Adds our plugin, which swaps the logo and product name (an import and a plugin entry)                   |
 | `templates/storefront/astro.config.mjs`    | Adds our integration: right-to-left pages and Urdu account text (an import and an `integrations` entry) |
+| `modules/api/src/router.ts`                | Mounts our adjust-stock route, used by the Inventory app (an import and a router entry)                 |
+| `e2e/tests/tenant-isolation.test.ts`       | Lists our adjust-stock route, which our own test covers (an entry in `PENDING`)                         |
 
 If something cannot be done without another change to an upstream file, stop and ask. If the answer is yes, add the hook
 to this table in the same commit.
@@ -60,6 +62,11 @@ Urdu is ours; upstream has no right-to-left language. Both parts only touch page
 - Hosted checkout, the unsubscribe page and storefront themes: they carry the merchant's look, not ours.
 - Technical names: `@shopnex/*` packages, `create-shopnex`, environment variables, headers, routes, database names.
 - `LICENSE` and upstream's copyright notice.
+
+## Inventory app
+
+Our stock ledger app is a service of its own in `CybrosDev/getstore-inventory`. All it needs from this repo is the
+adjust-stock route, `modules/api/src/getstore/adjust-stock.ts`: keep it working when merging upstream.
 
 ## Design
 
