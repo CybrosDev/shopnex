@@ -23,6 +23,7 @@ import { tenancyModule } from '@shopnex/tenancy/module'
 import { storefrontModule } from '@shopnex/storefront/module'
 import { themeModule } from '@shopnex/theme/module'
 import { webhooksModule } from '@shopnex/webhooks/module'
+import { stock } from './getstore/adjust-stock' // GetStore hook
 
 // Tags group endpoints in the API reference (/api/v1/docs). A bare builder: `.router()` on `pub`/`admin`
 // would apply their middleware a second time.
@@ -83,6 +84,7 @@ export const router = {
     appRegistry: tagged('Admin · App registry').router(appsModule.router.appRegistry),
     appData: tagged('Admin · App data').router(appsModule.router.appData),
     marketplace: tagged('Admin · Marketplace').router(appsModule.router.marketplaceConnection),
+    stock: tagged('Admin · Stock').router(stock), // GetStore hook
   },
 }
 
