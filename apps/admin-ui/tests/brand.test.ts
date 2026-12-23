@@ -24,11 +24,17 @@ describe('GetStore branding', () => {
     assert.deepEqual(names(read('../src/brand/logo.tsx')), names(read('../src/components/admin/shopnex-logo.tsx')))
   })
 
-  test('the files the stylesheet and the page head point to exist', () => {
-    const code = read('../src/brand/brand.css') + strings.map((s) => s.to).join()
-    const files = new Set([...code.matchAll(/\/getstore\/[\w.-]+/g)].map((m) => m[0]))
-    assert.ok(files.size > 0)
-    for (const file of files) assert.ok(existsSync(new URL(`../public${file}`, import.meta.url)), file)
+  // The production proxy (deploy/Caddyfile) sends the admin only a few paths; imported files are built into one of them
+  test('images and fonts are imported from src/brand/assets, not linked from public', () => {
+    const code = read('../src/brand/brand.css') + read('../src/brand/icons.ts')
+    const all = code + read('../src/brand/logo.tsx') + strings.map((s) => s.to).join('\n')
+    assert.doesNotMatch(all, /['"`(]\/[\w/.-]+\.(?:svg|png|webp|woff2)/)
+    const paths = [...code.matchAll(/(?:url\(|from )'([^']+\.(?:svg|png|webp|woff2))/g)].map((m) => m[1]!)
+    assert.ok(paths.length > 0)
+    for (const path of paths) {
+      assert.match(path, /^\.\/assets\//)
+      assert.ok(existsSync(new URL(path, new URL('../src/brand/', import.meta.url))), path)
+    }
   })
 
   test('the checkout has every text in Urdu, with its placeholders', () => {

@@ -7,8 +7,8 @@ export const strings: { file: string; from: string; to: string }[] = [
   // Every page has this link, hosted checkout too
   {
     file: 'routes/__root.tsx',
-    from: "href: '/favicon.svg' }",
-    to: "href: '/getstore/favicon.svg' }, { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/getstore/favicon-32.png' }, { rel: 'apple-touch-icon', href: '/getstore/apple-touch-icon.png' }",
+    from: "[{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }]",
+    to: 'iconLinks',
   },
   // Worded like getstore.pk, where people come from
   { file: 'screens/auth/login-form.tsx', from: 'Login to your account', to: 'Welcome back' },
@@ -85,7 +85,7 @@ export const strings: { file: string; from: string; to: string }[] = [
   {
     file: 'routes/__root.tsx',
     from: "import '../styles.css'",
-    to: "import '../styles.css'\nimport { usePageDirection } from '@/brand/rtl'",
+    to: "import '../styles.css'\nimport { iconLinks } from '@/brand/icons'\nimport { usePageDirection } from '@/brand/rtl'",
   },
   { file: 'routes/__root.tsx', from: '<html lang="en"', to: '<html lang="en" {...usePageDirection()}' },
   {

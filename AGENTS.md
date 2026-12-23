@@ -10,7 +10,9 @@ a new file that overrides it. Every line we change in an upstream file is a merg
 
 An upstream file is any file that exists on `shopnex-ai/shopnex` `main`. Our files are the ones only we have.
 
-- **All admin branding lives in `apps/admin-ui/src/brand/`** (static files in `apps/admin-ui/public/getstore/`).
+- **All admin branding lives in `apps/admin-ui/src/brand/`** (images and fonts in its
+  `assets/`). Not in `public/`: in production `deploy/Caddyfile` sends the admin only a few paths, and the build puts
+  imported files under one of them, `/assets/`.
 - **Colors, shadows, fonts:** redefine the existing CSS variables in our stylesheet. Use the same names
   (`--primary`, `--sidebar`, …); do not add a second set.
 - **Component looks:** target the attributes the components already render (`data-slot`, `data-sidebar`, `data-active`,
