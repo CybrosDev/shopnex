@@ -15,6 +15,10 @@ describe('GetStore branding', () => {
       assert.ok(rebrand(file).includes(to))
     })
 
+  test('the permissions list has Publications once: drop our entry when upstream adds its own', () => {
+    assert.equal(rebrand('lib/scopes.ts').match(/key: 'publications'/g)?.length, 1)
+  })
+
   test("our logo module exports everything upstream's does", () => {
     const names = (code: string) => [...code.matchAll(/^export (?:function|const) (\w+)/gm)].map((m) => m[1]).sort()
     assert.deepEqual(names(read('../src/brand/logo.tsx')), names(read('../src/components/admin/shopnex-logo.tsx')))

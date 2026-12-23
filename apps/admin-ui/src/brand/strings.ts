@@ -40,6 +40,12 @@ export const strings: { file: string; from: string; to: string }[] = [
     from: 'connected to this ShopNex (',
     to: 'connected to this GetStore (',
   },
+  // The API has this permission but upstream's list leaves it out, so no app could be given it
+  {
+    file: 'lib/scopes.ts',
+    from: "  { key: 'orders', label: 'Orders',",
+    to: "  { key: 'publications', label: 'Publications', hint: 'What is published on each sales channel' },\n  { key: 'orders', label: 'Orders',",
+  },
   // Urdu and right-to-left checkout (rtl.tsx)
   { file: 'lib/languages.ts', from: "  'hi',\n]", to: "  'hi',\n  'ur',\n]" },
   {
