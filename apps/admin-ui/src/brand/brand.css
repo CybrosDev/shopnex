@@ -15,6 +15,29 @@
   font-display: swap;
   src: url('/getstore/urbanist-bold-latin.woff2') format('woff2');
 }
+/* getstore.pk's fonts, for the logo and the sign-in pages */
+@font-face {
+  font-family: Figtree;
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/getstore/figtree-latin.woff2') format('woff2');
+}
+@font-face {
+  font-family: Fraunces;
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/getstore/fraunces-semibold-latin.woff2') format('woff2');
+}
+/* Only the letters of "online" */
+@font-face {
+  font-family: Fraunces;
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/getstore/fraunces-italic-online.woff2') format('woff2');
+}
 
 /* ---- Tokens ---- */
 
@@ -24,6 +47,7 @@ html:root {
   --cybros-mint: #4ef4bd;
   --cybros-sky: #60afff;
   --cybros-ink: #0b2036;
+  --getstore-teal: #00d4aa;
 
   --background: #f4f8fb;
   --foreground: #0b2036;
@@ -174,14 +198,50 @@ html:root {
 [data-slot='brand-tile'] {
   background: var(--cybros-ink);
   border-color: #244360;
+  color: #fff;
+}
+/* getstore.pk's logo, with its proportions: everything follows from the mark's height */
+[data-slot='brand-wordmark'] {
+  --mark: url('/getstore/logo-mark.svg');
+  --h: 3rem;
+  position: relative;
+  display: inline-flex;
+  align-items: flex-start;
+  direction: ltr;
+  white-space: nowrap;
+  font:
+    700 calc(var(--h) * 0.74) / 1 Figtree,
+    var(--font-sans);
+  letter-spacing: -0.04em;
+}
+html.dark [data-slot='brand-wordmark'] {
+  --mark: url('/getstore/logo-mark-white.svg');
+}
+[data-slot='brand-mark'] {
+  width: calc(var(--h) * 0.807);
+  height: var(--h);
+  background: var(--mark) center / contain no-repeat;
+}
+[data-slot='brand-mark'] + span {
+  margin: calc(var(--h) * 0.155) 0 0 calc(var(--h) * -0.05);
+}
+[data-slot='brand-wordmark'] b {
+  font-weight: inherit;
+  background: linear-gradient(100deg, #00b492, var(--getstore-teal) 40%, #7c8cff);
+  background-clip: text;
+  color: transparent;
+}
+[data-slot='brand-wordmark'] small {
+  margin-left: 0.04em;
+  font-size: 0.62em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  opacity: 0.65;
 }
 [data-slot='brand-loader'] path {
   stroke-dasharray: 1;
   animation: brand-draw 2.2s ease-in-out infinite;
   animation-delay: var(--brand-phase, 0ms);
-}
-[data-slot='brand-loader'] path + path {
-  animation-delay: calc(var(--brand-phase, 0ms) + 200ms);
 }
 @keyframes brand-draw {
   0% {
@@ -548,54 +608,157 @@ html
   background: var(--card);
 }
 
-/* ---- Sign-in, setup, sign-up, invites: logo.tsx's panel on the left half, the form on the right ---- */
+/* ---- Sign-in, setup, sign-up, invites: people come here from getstore.pk, so these pages continue its look (values
+   from its theme.css). The site has no dark mode: there they keep the admin's dark colors. logo.tsx's panel is on the
+   left half, the form on the right. ---- */
 
 [data-slot='brand'] {
   display: flex;
   flex-direction: column;
   align-items: center;
   margin-bottom: 1.5rem;
-  font: 700 1.5rem/2rem var(--font-display);
 }
-[data-slot='brand'] > svg {
-  color: var(--cybros-mint);
+[data-slot='brand-welcome'],
+[data-slot='brand-credit'] {
+  display: none;
 }
 /* Full pages only: app consent shows the logo inside the admin */
 .min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) {
+  --font-sans: Figtree, 'Geist Fallback', sans-serif;
+  --panel: var(--cybros-ink);
+  --emphasis: var(--cybros-mint);
+  position: relative;
+  /* Room for the credit, on a long form too */
+  padding-bottom: 4.5rem;
   background: var(--card);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+
+  [data-slot='brand-credit'] {
+    display: block;
+    position: absolute;
+    inset: auto 0 1.5rem;
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+    text-align: center;
+  }
+  [data-slot='card'] {
+    box-shadow: none;
+    --form-footer: none;
+  }
+  [data-slot='card-footer'] {
+    background: none;
+  }
+  [data-slot='card-title'] {
+    font:
+      600 2.5rem/2.75rem Fraunces,
+      Georgia,
+      serif;
+    letter-spacing: -0.02em;
+  }
+  [data-slot='card-description'] {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  [data-slot='input'] {
+    height: 2.75rem;
+  }
+  [data-slot='field'] > .group\/button {
+    height: 2.875rem;
+    border-radius: 999px;
+    font-size: 1rem;
+    font-weight: 600;
+  }
 }
-.min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) [data-slot='card'] {
-  box-shadow: none;
-  --form-footer: none;
-}
-.min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) [data-slot='card-title'] {
-  font-size: 2.5rem;
-  line-height: 2.75rem;
-  letter-spacing: -0.02em;
+html:not(.dark) .min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) {
+  --background: #fdfbf7;
+  --foreground: #141e1b;
+  --card: #fdfbf7;
+  --card-foreground: var(--foreground);
+  --muted: #f9f5ed;
+  --muted-foreground: #606c67;
+  --destructive: #b3261e;
+  --destructive-soft: #fdeceb;
+  --primary: #04745f;
+  --primary-foreground: #ffffff;
+  --accent: #f1eade;
+  --border: #e4daca;
+  --input: #848c88;
+  --ring: #04745f;
+  --elevation-field: 0 0 0 1px var(--input);
+  --panel: #f1eade;
+  --emphasis: var(--primary);
+
+  [data-slot='input'] {
+    background: #ffffff;
+  }
 }
 @media (width >= 64rem) {
   .min-h-svh:has(> [data-slot='brand'], > div > [data-slot='brand']) {
     padding-left: calc(50% + 2.5rem);
+
+    [data-slot='brand-credit'] {
+      inset: auto 2rem 1.5rem auto;
+    }
   }
-  .min-h-svh > [data-slot='brand'],
-  .min-h-svh > div > [data-slot='brand'] {
+  :is(.min-h-svh, .min-h-svh > div) > [data-slot='brand'] {
     position: fixed;
     inset: 0 50% 0 0;
-    overflow: hidden;
-    align-items: flex-start;
-    justify-content: space-between;
+    justify-content: center;
+    gap: clamp(1.25rem, 4svh, 2.5rem);
     margin: 0;
-    padding: 3rem;
-    background: var(--cybros-ink);
-    color: #fff;
+    padding: 2rem 3rem;
+    background: var(--panel);
+
+    [data-slot='brand-wordmark'] {
+      --h: 4.5rem;
+    }
+    [data-slot='brand-welcome'] {
+      display: contents;
+    }
+    p {
+      max-width: 14em;
+      font:
+        600 clamp(1.75rem, 2.6vw, 2.75rem) / 1.15 Fraunces,
+        Georgia,
+        serif;
+      letter-spacing: -0.02em;
+      text-align: center;
+      text-wrap: balance;
+    }
+    em {
+      color: var(--emphasis);
+    }
   }
-  .min-h-svh > [data-slot='brand'] > :is(svg, p),
-  .min-h-svh > div > [data-slot='brand'] > :is(svg, p) {
-    display: block;
-  }
-  [data-slot='brand'] > p {
-    color: #dbe8f1;
-    font: 400 0.875rem/1.25rem var(--font-sans);
+  [data-slot='brand-photos'] {
+    position: relative;
+    width: min(100%, 30rem, 54svh);
+    aspect-ratio: 4 / 3;
+
+    span {
+      position: absolute;
+      background: center / cover no-repeat;
+      box-shadow:
+        0 2px 4px rgb(20 30 27 / 0.05),
+        0 30px 60px -24px rgb(12 62 52 / 0.32);
+    }
+    span:first-child {
+      inset: 0 0 6% 12%;
+      border-radius: 1.875rem;
+      background-image: url('/getstore/boutique-beige.webp');
+    }
+    /* A paper print, as on the home page */
+    span:last-child {
+      left: 0;
+      bottom: 0;
+      width: 30%;
+      aspect-ratio: 4 / 5;
+      border: 0.5rem solid #ffffff;
+      border-bottom-width: 1.5rem;
+      border-radius: 0.375rem;
+      background-image: url('/getstore/perfume.webp');
+      transform: rotate(-4deg);
+    }
   }
 }
 
