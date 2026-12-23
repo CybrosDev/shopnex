@@ -25,8 +25,10 @@ describe('GetStore branding', () => {
   })
 
   test('the files the stylesheet and the page head point to exist', () => {
-    for (const name of ['favicon.svg', 'urbanist-bold-latin.woff2'])
-      assert.ok(existsSync(new URL(`../public/getstore/${name}`, import.meta.url)))
+    const code = read('../src/brand/brand.css') + strings.map((s) => s.to).join()
+    const files = new Set([...code.matchAll(/\/getstore\/[\w.-]+/g)].map((m) => m[0]))
+    assert.ok(files.size > 0)
+    for (const file of files) assert.ok(existsSync(new URL(`../public${file}`, import.meta.url)), file)
   })
 
   test('the checkout has every text in Urdu, with its placeholders', () => {

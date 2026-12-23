@@ -5,7 +5,31 @@
 export const strings: { file: string; from: string; to: string }[] = [
   { file: 'routes/__root.tsx', from: "title: 'ShopNex Admin'", to: "title: 'GetStore admin'" },
   // Every page has this link, hosted checkout too
-  { file: 'routes/__root.tsx', from: "href: '/favicon.svg'", to: "href: '/getstore/favicon.svg'" },
+  {
+    file: 'routes/__root.tsx',
+    from: "href: '/favicon.svg' }",
+    to: "href: '/getstore/favicon.svg' }, { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/getstore/favicon-32.png' }, { rel: 'apple-touch-icon', href: '/getstore/apple-touch-icon.png' }",
+  },
+  // Worded like getstore.pk, where people come from
+  { file: 'screens/auth/login-form.tsx', from: 'Login to your account', to: 'Welcome back' },
+  {
+    file: 'screens/auth/login-form.tsx',
+    from: 'Enter your email below to login to your account',
+    to: 'Log in to manage your store.',
+  },
+  // The link preview of a shared demo login
+  {
+    file: 'routes/admin/login.tsx',
+    from: 'ShopNex live demo: open-source Shopify alternative',
+    to: "GetStore.pk live demo: Pakistan\\'s store builder",
+  },
+  {
+    file: 'routes/admin/login.tsx',
+    from: 'Try the ShopNex admin with a shared demo login. Products, orders, checkout and apps, self-hosted and MIT licensed.',
+    to: 'Try the GetStore admin with a shared demo login. Products, orders, checkout and apps in one place.',
+  },
+  { file: 'routes/admin/login.tsx', from: "content: 'ShopNex' }", to: "content: 'GetStore.pk' }" },
+  { file: 'routes/admin/login.tsx', from: 'https://shopnex.ai/og.png', to: 'https://getstore.pk/assets/og-image.png' },
   { file: 'components/admin/app-sidebar.tsx', from: "'ShopNex Admin'", to: "'GetStore admin'" },
   { file: 'screens/setup/setup-form.tsx', from: 'Welcome to ShopNex', to: 'Welcome to GetStore' },
   {
