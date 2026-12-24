@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { PageHeader } from '@/components/admin/page-header'
 import { AiCard } from '@/screens/settings/ai-card'
-import { McpConnectCard } from '@/screens/settings/mcp-connect-card'
+import { ConnectAssistantCard } from '@/screens/assistants/connect-card' // GetStore hook
 
 export const Route = createFileRoute('/admin/settings/ai')({ component: AiSettingsPage })
 function AiSettingsPage() {
@@ -9,7 +9,7 @@ function AiSettingsPage() {
     <>
       <PageHeader title="AI" />
       <AiCard />
-      <McpConnectCard />
+      <ConnectAssistantCard /> {/* GetStore hook */}
     </>
   )
 }
