@@ -14,6 +14,7 @@ import { Route as AdminRouteRouteImport } from './routes/admin/route'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as AdminAppsRouteRouteImport } from './routes/admin/apps/route'
 import { Route as AdminCollectionsRouteRouteImport } from './routes/admin/collections/route'
+import { Route as AdminConnectAssistantRouteImport } from './routes/admin/connect-assistant'
 import { Route as AdminCustomersRouteRouteImport } from './routes/admin/customers/route'
 import { Route as AdminDiscountsRouteImport } from './routes/admin/discounts'
 import { Route as AdminGiftCardsRouteImport } from './routes/admin/gift-cards'
@@ -66,6 +67,7 @@ import { Route as AdminSettingsStorageRouteImport } from './routes/admin/setting
 import { Route as AdminSettingsStorefrontKeysRouteImport } from './routes/admin/settings/storefront-keys'
 import { Route as AdminSettingsTaxesRouteImport } from './routes/admin/settings/taxes'
 import { Route as AdminSettingsWebhooksRouteImport } from './routes/admin/settings/webhooks'
+import { Route as ApiMcpSplatRouteImport } from './routes/api/mcp/$'
 import { Route as AdminOnlineStoreEditorIdRouteImport } from './routes/admin/online-store/editor/$id'
 import { Route as AdminOnlineStoreNavigationIdRouteImport } from './routes/admin/online-store/navigation/$id'
 import { Route as AdminOnlineStorePagesIdRouteImport } from './routes/admin/online-store/pages/$id'
@@ -97,6 +99,11 @@ const AdminAppsRouteRoute = AdminAppsRouteRouteImport.update({
 const AdminCollectionsRouteRoute = AdminCollectionsRouteRouteImport.update({
   id: '/collections',
   path: '/collections',
+  getParentRoute: () => AdminRouteRoute,
+} as any)
+const AdminConnectAssistantRoute = AdminConnectAssistantRouteImport.update({
+  id: '/connect-assistant',
+  path: '/connect-assistant',
   getParentRoute: () => AdminRouteRoute,
 } as any)
 const AdminCustomersRouteRoute = AdminCustomersRouteRouteImport.update({
@@ -365,6 +372,11 @@ const AdminSettingsWebhooksRoute = AdminSettingsWebhooksRouteImport.update({
   path: '/webhooks',
   getParentRoute: () => AdminSettingsRouteRoute,
 } as any)
+const ApiMcpSplatRoute = ApiMcpSplatRouteImport.update({
+  id: '/api/mcp/$',
+  path: '/api/mcp/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminOnlineStoreEditorIdRoute =
   AdminOnlineStoreEditorIdRouteImport.update({
     id: '/editor/$id',
@@ -416,6 +428,7 @@ export interface FileRoutesByFullPath {
   '/admin/orders': typeof AdminOrdersRouteRouteWithChildren
   '/admin/products': typeof AdminProductsRouteRouteWithChildren
   '/admin/settings': typeof AdminSettingsRouteRouteWithChildren
+  '/admin/connect-assistant': typeof AdminConnectAssistantRoute
   '/admin/discounts': typeof AdminDiscountsRoute
   '/admin/gift-cards': typeof AdminGiftCardsRoute
   '/admin/import': typeof AdminImportRoute
@@ -462,6 +475,7 @@ export interface FileRoutesByFullPath {
   '/admin/settings/storefront-keys': typeof AdminSettingsStorefrontKeysRoute
   '/admin/settings/taxes': typeof AdminSettingsTaxesRoute
   '/admin/settings/webhooks': typeof AdminSettingsWebhooksRoute
+  '/api/mcp/$': typeof ApiMcpSplatRoute
   '/admin/automations/': typeof AdminAutomationsIndexRoute
   '/admin/online-store/': typeof AdminOnlineStoreIndexRoute
   '/admin/online-store/editor/$id': typeof AdminOnlineStoreEditorIdRoute
@@ -480,6 +494,7 @@ export interface FileRoutesByTo {
   '/admin/orders': typeof AdminOrdersRouteRouteWithChildren
   '/admin/products': typeof AdminProductsRouteRouteWithChildren
   '/admin/settings': typeof AdminSettingsRouteRouteWithChildren
+  '/admin/connect-assistant': typeof AdminConnectAssistantRoute
   '/admin/discounts': typeof AdminDiscountsRoute
   '/admin/gift-cards': typeof AdminGiftCardsRoute
   '/admin/import': typeof AdminImportRoute
@@ -526,6 +541,7 @@ export interface FileRoutesByTo {
   '/admin/settings/storefront-keys': typeof AdminSettingsStorefrontKeysRoute
   '/admin/settings/taxes': typeof AdminSettingsTaxesRoute
   '/admin/settings/webhooks': typeof AdminSettingsWebhooksRoute
+  '/api/mcp/$': typeof ApiMcpSplatRoute
   '/admin/automations': typeof AdminAutomationsIndexRoute
   '/admin/online-store': typeof AdminOnlineStoreIndexRoute
   '/admin/online-store/editor/$id': typeof AdminOnlineStoreEditorIdRoute
@@ -547,6 +563,7 @@ export interface FileRoutesById {
   '/admin/orders': typeof AdminOrdersRouteRouteWithChildren
   '/admin/products': typeof AdminProductsRouteRouteWithChildren
   '/admin/settings': typeof AdminSettingsRouteRouteWithChildren
+  '/admin/connect-assistant': typeof AdminConnectAssistantRoute
   '/admin/discounts': typeof AdminDiscountsRoute
   '/admin/gift-cards': typeof AdminGiftCardsRoute
   '/admin/import': typeof AdminImportRoute
@@ -593,6 +610,7 @@ export interface FileRoutesById {
   '/admin/settings/storefront-keys': typeof AdminSettingsStorefrontKeysRoute
   '/admin/settings/taxes': typeof AdminSettingsTaxesRoute
   '/admin/settings/webhooks': typeof AdminSettingsWebhooksRoute
+  '/api/mcp/$': typeof ApiMcpSplatRoute
   '/admin/automations/': typeof AdminAutomationsIndexRoute
   '/admin/online-store/': typeof AdminOnlineStoreIndexRoute
   '/admin/online-store/editor/$id': typeof AdminOnlineStoreEditorIdRoute
@@ -615,6 +633,7 @@ export interface FileRouteTypes {
     | '/admin/orders'
     | '/admin/products'
     | '/admin/settings'
+    | '/admin/connect-assistant'
     | '/admin/discounts'
     | '/admin/gift-cards'
     | '/admin/import'
@@ -661,6 +680,7 @@ export interface FileRouteTypes {
     | '/admin/settings/storefront-keys'
     | '/admin/settings/taxes'
     | '/admin/settings/webhooks'
+    | '/api/mcp/$'
     | '/admin/automations/'
     | '/admin/online-store/'
     | '/admin/online-store/editor/$id'
@@ -679,6 +699,7 @@ export interface FileRouteTypes {
     | '/admin/orders'
     | '/admin/products'
     | '/admin/settings'
+    | '/admin/connect-assistant'
     | '/admin/discounts'
     | '/admin/gift-cards'
     | '/admin/import'
@@ -725,6 +746,7 @@ export interface FileRouteTypes {
     | '/admin/settings/storefront-keys'
     | '/admin/settings/taxes'
     | '/admin/settings/webhooks'
+    | '/api/mcp/$'
     | '/admin/automations'
     | '/admin/online-store'
     | '/admin/online-store/editor/$id'
@@ -745,6 +767,7 @@ export interface FileRouteTypes {
     | '/admin/orders'
     | '/admin/products'
     | '/admin/settings'
+    | '/admin/connect-assistant'
     | '/admin/discounts'
     | '/admin/gift-cards'
     | '/admin/import'
@@ -791,6 +814,7 @@ export interface FileRouteTypes {
     | '/admin/settings/storefront-keys'
     | '/admin/settings/taxes'
     | '/admin/settings/webhooks'
+    | '/api/mcp/$'
     | '/admin/automations/'
     | '/admin/online-store/'
     | '/admin/online-store/editor/$id'
@@ -808,6 +832,7 @@ export interface RootRouteChildren {
   ApiSplatRoute: typeof ApiSplatRoute
   CheckoutTokenRoute: typeof CheckoutTokenRoute
   UnsubscribeTokenRoute: typeof UnsubscribeTokenRoute
+  ApiMcpSplatRoute: typeof ApiMcpSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -845,6 +870,13 @@ declare module '@tanstack/react-router' {
       path: '/collections'
       fullPath: '/admin/collections'
       preLoaderRoute: typeof AdminCollectionsRouteRouteImport
+      parentRoute: typeof AdminRouteRoute
+    }
+    '/admin/connect-assistant': {
+      id: '/admin/connect-assistant'
+      path: '/connect-assistant'
+      fullPath: '/admin/connect-assistant'
+      preLoaderRoute: typeof AdminConnectAssistantRouteImport
       parentRoute: typeof AdminRouteRoute
     }
     '/admin/customers': {
@@ -1211,6 +1243,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminSettingsWebhooksRouteImport
       parentRoute: typeof AdminSettingsRouteRoute
     }
+    '/api/mcp/$': {
+      id: '/api/mcp/$'
+      path: '/api/mcp/$'
+      fullPath: '/api/mcp/$'
+      preLoaderRoute: typeof ApiMcpSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/online-store/editor/$id': {
       id: '/admin/online-store/editor/$id'
       path: '/editor/$id'
@@ -1449,6 +1488,7 @@ interface AdminRouteRouteChildren {
   AdminOrdersRouteRoute: typeof AdminOrdersRouteRouteWithChildren
   AdminProductsRouteRoute: typeof AdminProductsRouteRouteWithChildren
   AdminSettingsRouteRoute: typeof AdminSettingsRouteRouteWithChildren
+  AdminConnectAssistantRoute: typeof AdminConnectAssistantRoute
   AdminDiscountsRoute: typeof AdminDiscountsRoute
   AdminGiftCardsRoute: typeof AdminGiftCardsRoute
   AdminImportRoute: typeof AdminImportRoute
@@ -1476,6 +1516,7 @@ const AdminRouteRouteChildren: AdminRouteRouteChildren = {
   AdminOrdersRouteRoute: AdminOrdersRouteRouteWithChildren,
   AdminProductsRouteRoute: AdminProductsRouteRouteWithChildren,
   AdminSettingsRouteRoute: AdminSettingsRouteRouteWithChildren,
+  AdminConnectAssistantRoute: AdminConnectAssistantRoute,
   AdminDiscountsRoute: AdminDiscountsRoute,
   AdminGiftCardsRoute: AdminGiftCardsRoute,
   AdminImportRoute: AdminImportRoute,
@@ -1505,6 +1546,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSplatRoute: ApiSplatRoute,
   CheckoutTokenRoute: CheckoutTokenRoute,
   UnsubscribeTokenRoute: UnsubscribeTokenRoute,
+  ApiMcpSplatRoute: ApiMcpSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
