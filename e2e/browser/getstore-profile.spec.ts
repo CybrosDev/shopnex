@@ -1,6 +1,6 @@
 // My profile: a staff member changes their own name and password.
 import { eq } from 'drizzle-orm'
-import { session } from '@shopnex/auth/schema'
+import { account, session } from '@shopnex/auth/schema'
 import { db } from '@shopnex/db'
 import { expect, test, type Page } from './test'
 import { Fixtures, PASSWORD, SHOP, authCall, call, requireApp } from '../lib'
@@ -23,7 +23,7 @@ async function signIn(page: Page, email: string) {
   await page.goto('/admin/login')
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password').fill(PASSWORD)
-  await page.getByRole('button', { name: 'Login' }).click()
+  await page.getByRole('button', { name: 'Login', exact: true }).click()
   await page.waitForURL(/\/admin(\/)?$/)
 }
 
@@ -65,6 +65,38 @@ test('a staff member changes their name and password', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Renamed Staff' })).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Renamed Staff')
+})
+
+test('someone who signed up with Google sets a password, then signs in with it', async ({ page }) => {
+  const admin = await fx.account('admin')
+  await signIn(page, admin.email)
+  // As if they had signed up with Google
+  await db.update(account).set({ providerId: 'google', password: null }).where(eq(account.userId, admin.id))
+  await openProfile(page, 'E2E staff')
+
+  await page.getByLabel('New password', { exact: true }).fill(NEW_PASSWORD)
+  await page.getByLabel('Confirm new password').fill('something else')
+  await page.getByRole('button', { name: 'Set password' }).click()
+  await expect(page.getByText('The passwords do not match')).toBeVisible()
+  await page.getByLabel('Confirm new password').fill(NEW_PASSWORD)
+
+  const signedInAt = (minutesAgo: number) =>
+    db
+      .update(session)
+      .set({ createdAt: new Date(Date.now() - minutesAgo * 60_000) })
+      .where(eq(session.userId, admin.id))
+  await signedInAt(11)
+  await page.getByRole('button', { name: 'Set password' }).click()
+  await expect(page.getByText('sign out, sign in again')).toBeVisible()
+  expect((await authCall('/sign-in/email', { email: admin.email, password: NEW_PASSWORD })).status).toBe(401)
+  await signedInAt(9)
+  await page.getByRole('button', { name: 'Set password' }).click()
+
+  await expect(page.getByText('Password set')).toBeVisible()
+  await expect(page.getByLabel('Current password')).toBeVisible()
+  expect((await authCall('/sign-in/email', { email: admin.email, password: NEW_PASSWORD })).status).toBe(200)
+  const accounts = await db.select().from(account).where(eq(account.userId, admin.id))
+  expect(accounts.map((a) => a.providerId).sort()).toEqual(['credential', 'google'])
 })
 
 test('on a phone the sidebar closes when the profile opens', async ({ page }) => {

@@ -8,6 +8,8 @@
 # Dokploy: Compose Path ./deploy/getstore/docker-compose.dokploy.yml. Environment:
 #   DATABASE_URL=postgres://getstore:<password>@host.docker.internal:5432/getstore
 #   APP_URL, SHOPNEX_SECRET, TENANCY_MODE, OPEN_SIGNUP, ROOT_DOMAIN, <NAME>_APP_URL, <NAME>_APP_KEY, COMPOSE_PROFILES
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (optional): Google sign-in. Redirect URI: <APP_URL>/api/auth/callback/google
+#     It also turns on the One Tap prompt, which needs APP_URL under Authorized JavaScript origins.
 #   GETSTORE_VERSION (optional): sha-<commit> pins every image to that build, to roll back. Default: main
 #   DATABASE_ADMIN_URL (optional): a superuser URL for db-init, e.g. postgres://postgres:pw@host.docker.internal:5432/postgres.
 #     Without it db-init uses DATABASE_URL's user, which then needs CREATEDB.
@@ -58,6 +60,8 @@ services:
       APP_URL: ${APP_URL:-http://localhost:3000}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       SHOPNEX_SECRET: ${SHOPNEX_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       TENANCY_MODE: ${TENANCY_MODE:-single}
       OPEN_SIGNUP: ${OPEN_SIGNUP:-false}
       ROOT_DOMAIN: ${ROOT_DOMAIN:-}

@@ -7,31 +7,32 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, FieldGroup } from '@/components/ui/field'
 import { Skeleton } from '@/components/ui/skeleton'
+import { accountsQuery } from './accounts-query'
 import { authResult } from './auth-result'
 import { passwordInput } from './profile.schema'
+import { SetPasswordForm } from './set-password-form'
 
-async function hasPassword() {
-  const { data, error } = await authClient.listAccounts()
-  if (error) throw new Error(error.message ?? 'Could not load your sign-in methods')
-  return data.some((account) => account.providerId === 'credential')
-}
-
-export function PasswordCard() {
-  const password = useQuery({ queryKey: ['profile', 'has-password'], queryFn: hasPassword })
+export function PasswordCard({ userId }: { userId: string }) {
+  const password = useQuery({
+    ...accountsQuery(userId),
+    select: (accounts) => accounts.some((account) => account.providerId === 'credential'),
+  })
   return (
     <Card>
       <CardHeader>
         <CardTitle>Password</CardTitle>
-        <CardDescription>Change the password you sign in with.</CardDescription>
+        <CardDescription>
+          {password.data === false
+            ? 'You have no password yet. Set one to also sign in with your email.'
+            : 'Change the password you sign in with.'}
+        </CardDescription>
       </CardHeader>
       <CardContent>
         {/* Data first: a failed refetch must not take away a half-filled form */}
         {password.data ? (
           <PasswordForm />
         ) : password.data === false ? (
-          <p className="text-sm text-muted-foreground">
-            Your account has no password: you sign in with Google or GitHub.
-          </p>
+          <SetPasswordForm userId={userId} />
         ) : password.error ? (
           <p className="text-sm text-destructive">{password.error.message}</p>
         ) : (
