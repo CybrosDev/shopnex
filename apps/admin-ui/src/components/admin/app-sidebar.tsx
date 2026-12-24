@@ -24,6 +24,7 @@ import { UpdateMenuItem, VersionLabel } from '@/components/admin/update-notice'
 import { useNavFilter } from '@/components/admin/use-nav-filter'
 import { useSignOut } from '@/components/auth/sign-out-button'
 import { AppIcon } from '@/screens/apps/installed-apps-card'
+import { ProfileMenuItem } from '@/screens/profile/profile-menu-item' // GetStore hook
 import { orpc } from '@/lib/orpc'
 import { getSwitchableShops, switchShop } from '@/lib/session.functions'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -452,6 +453,7 @@ function UserMenu({ user, superAdmin }: { user: SidebarUser; superAdmin: boolean
               </DropdownMenuRadioGroup>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
+            <ProfileMenuItem /> {/* GetStore hook */}
             <DropdownMenuItem onClick={signOut}>
               <LogOutIcon />
               Sign out
