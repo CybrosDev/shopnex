@@ -23,6 +23,7 @@ import { Route as AdminOnlineStoreRouteRouteImport } from './routes/admin/online
 import { Route as AdminOrdersRouteRouteImport } from './routes/admin/orders/route'
 import { Route as AdminPlatformRouteImport } from './routes/admin/platform'
 import { Route as AdminProductsRouteRouteImport } from './routes/admin/products/route'
+import { Route as AdminProfileRouteImport } from './routes/admin/profile'
 import { Route as AdminSettingsRouteRouteImport } from './routes/admin/settings/route'
 import { Route as AdminSetupRouteImport } from './routes/admin/setup'
 import { Route as AdminSignupRouteImport } from './routes/admin/signup'
@@ -141,6 +142,11 @@ const AdminPlatformRoute = AdminPlatformRouteImport.update({
 const AdminProductsRouteRoute = AdminProductsRouteRouteImport.update({
   id: '/products',
   path: '/products',
+  getParentRoute: () => AdminRouteRoute,
+} as any)
+const AdminProfileRoute = AdminProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
   getParentRoute: () => AdminRouteRoute,
 } as any)
 const AdminSettingsRouteRoute = AdminSettingsRouteRouteImport.update({
@@ -415,6 +421,7 @@ export interface FileRoutesByFullPath {
   '/admin/import': typeof AdminImportRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/platform': typeof AdminPlatformRoute
+  '/admin/profile': typeof AdminProfileRoute
   '/admin/setup': typeof AdminSetupRoute
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
@@ -478,6 +485,7 @@ export interface FileRoutesByTo {
   '/admin/import': typeof AdminImportRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/platform': typeof AdminPlatformRoute
+  '/admin/profile': typeof AdminProfileRoute
   '/admin/setup': typeof AdminSetupRoute
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
@@ -544,6 +552,7 @@ export interface FileRoutesById {
   '/admin/import': typeof AdminImportRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/platform': typeof AdminPlatformRoute
+  '/admin/profile': typeof AdminProfileRoute
   '/admin/setup': typeof AdminSetupRoute
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
@@ -611,6 +620,7 @@ export interface FileRouteTypes {
     | '/admin/import'
     | '/admin/login'
     | '/admin/platform'
+    | '/admin/profile'
     | '/admin/setup'
     | '/admin/signup'
     | '/admin/staff'
@@ -674,6 +684,7 @@ export interface FileRouteTypes {
     | '/admin/import'
     | '/admin/login'
     | '/admin/platform'
+    | '/admin/profile'
     | '/admin/setup'
     | '/admin/signup'
     | '/admin/staff'
@@ -739,6 +750,7 @@ export interface FileRouteTypes {
     | '/admin/import'
     | '/admin/login'
     | '/admin/platform'
+    | '/admin/profile'
     | '/admin/setup'
     | '/admin/signup'
     | '/admin/staff'
@@ -896,6 +908,13 @@ declare module '@tanstack/react-router' {
       path: '/products'
       fullPath: '/admin/products'
       preLoaderRoute: typeof AdminProductsRouteRouteImport
+      parentRoute: typeof AdminRouteRoute
+    }
+    '/admin/profile': {
+      id: '/admin/profile'
+      path: '/profile'
+      fullPath: '/admin/profile'
+      preLoaderRoute: typeof AdminProfileRouteImport
       parentRoute: typeof AdminRouteRoute
     }
     '/admin/settings': {
@@ -1435,6 +1454,7 @@ interface AdminRouteRouteChildren {
   AdminImportRoute: typeof AdminImportRoute
   AdminLoginRoute: typeof AdminLoginRoute
   AdminPlatformRoute: typeof AdminPlatformRoute
+  AdminProfileRoute: typeof AdminProfileRoute
   AdminSetupRoute: typeof AdminSetupRoute
   AdminSignupRoute: typeof AdminSignupRoute
   AdminStaffRoute: typeof AdminStaffRoute
@@ -1461,6 +1481,7 @@ const AdminRouteRouteChildren: AdminRouteRouteChildren = {
   AdminImportRoute: AdminImportRoute,
   AdminLoginRoute: AdminLoginRoute,
   AdminPlatformRoute: AdminPlatformRoute,
+  AdminProfileRoute: AdminProfileRoute,
   AdminSetupRoute: AdminSetupRoute,
   AdminSignupRoute: AdminSignupRoute,
   AdminStaffRoute: AdminStaffRoute,
