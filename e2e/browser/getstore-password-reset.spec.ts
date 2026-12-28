@@ -46,7 +46,7 @@ async function linkFor(email: string) {
   let link: string | undefined
   await expect(() => {
     // Undoes quoted-printable, which wraps long lines and writes = as =3D
-    const mail = sink.messages.findLast((m) => m.includes(`To: ${email}`)) ?? ''
+    const mail = sink.messages.filter((m) => m.includes(`To: ${email}`)).at(-1) ?? ''
     link = /http\S+\/admin\/reset-password#token=[\w-]+/.exec(mail.replaceAll('=\r\n', '').replaceAll('=3D', '='))?.[0]
     expect(link).toBeTruthy()
   }).toPass()
