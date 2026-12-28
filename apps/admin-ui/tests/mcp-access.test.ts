@@ -15,6 +15,7 @@ requireEmbeddedDatabase()
 const { shops, user } = await import('@shopnex/core/schema')
 const { shopMembers } = await import('@shopnex/tenancy/schema')
 const { channels } = await import('@shopnex/channels/schema')
+const { customers } = await import('@shopnex/customers/schema')
 const { FINANCIAL_STATUSES, orders, orderTransactions } = await import('@shopnex/orders/schema')
 const { createApiToken, listApiTokens, revokeApiToken } = await import('@shopnex/tenancy')
 const { app: api } = await import('@shopnex/api')
@@ -220,11 +221,19 @@ test('answers leave out internal fields', async () => {
 
 type Status = (typeof FINANCIAL_STATUSES)[number]
 let orderNumber = 2000
-async function makeOrder(financialStatus: Status) {
+async function makeOrder(financialStatus: Status, customerId?: string) {
   const channel = { shopId: SHOP, handle: `channel-${++orderNumber}`, name: 'Shop' }
   const [{ id: channelId }] = (await db.insert(channels).values(channel).returning()) as [{ id: string }]
   const amounts = { subtotalCents: 500, totalCents: 500, currency: 'PKR' }
-  const values = { shopId: SHOP, channelId, orderNumber, email: 'buyer@example.test', financialStatus, ...amounts }
+  const values = {
+    shopId: SHOP,
+    channelId,
+    customerId,
+    orderNumber,
+    email: 'buyer@example.test',
+    financialStatus,
+    ...amounts,
+  }
   const [order] = await db.insert(orders).values(values).returning()
   if (financialStatus !== 'pending')
     await db.insert(orderTransactions).values({
@@ -244,6 +253,23 @@ const readOrder = async (token: string, id: string) => {
   assert.equal(order.id, id)
   return order
 }
+
+test('a product is told with the description it was made with', async () => {
+  const { sealed } = await connect('describes', 'owner')
+  const use = async (name: string, args: Record<string, unknown>) =>
+    JSON.parse((await (await call(sealed, 'tools/call', { name, arguments: args })).json()).result.content[0].text)
+  const { id } = await use('create_product_draft', { title: 'Mug', price: 1500, description: 'Holds tea' })
+  assert.match((await use('get_product', { id })).description, /Holds tea/)
+})
+
+test('an order is told with the name of its buyer', async () => {
+  const { sealed } = await connect('reads-buyer', 'owner')
+  const buyer = { shopId: SHOP, email: 'buyer@example.test', name: 'Demo Buyer' }
+  const [customer] = await db.insert(customers).values(buyer).returning()
+  const args = { name: 'get_order', arguments: { id: await makeOrder('pending', customer!.id) } }
+  const { result } = await (await call(sealed, 'tools/call', args)).json()
+  assert.equal(JSON.parse(result.content[0].text).customer, 'Demo Buyer')
+})
 
 test('an order is told without its payment references', async () => {
   const { sealed } = await connect('reads-order', 'owner')
