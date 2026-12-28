@@ -20,3 +20,4 @@ export * as abandonedCartService from './abandoned-settings'
 export { EmailError, type EmailErrorCode } from './email.errors'
 export { checkLiquid, type LiquidProblem } from './liquid'
 export { NOTIFICATIONS, SMTP_PRESETS, type Notification, type SmtpConfig, type SmtpPreset } from './email.schema'
+export { sendPlatformEmail } from './getstore/platform-email' // GetStore hook
