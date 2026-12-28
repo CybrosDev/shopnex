@@ -60,4 +60,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/shopnex
           PREVIOUS_VERSION: ${{ inputs.previous_version }}
-        run: scripts/upgrade-test.sh
+        run: scripts/getstore-upgrade-test.sh # GetStore hook
