@@ -44,6 +44,11 @@ export const Route = createFileRoute('/admin')({
       if (!access.openSignup || access.session) throw redirect({ to: access.session ? '/admin' : '/admin/login' })
       return { access }
     }
+    // GetStore hook: the forgotten password pages work signed out, and signed in (the link may open in any browser)
+    if (location.pathname === '/admin/forgot-password' || location.pathname === '/admin/reset-password') {
+      if (!access.setupComplete) throw redirect({ to: '/admin/setup' })
+      return { access }
+    }
     if (location.pathname.startsWith('/admin/invite/')) {
       if (!access.setupComplete) throw redirect({ to: '/admin/setup' })
       return { access }

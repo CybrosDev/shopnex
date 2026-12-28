@@ -1,14 +1,12 @@
 import { getRequest } from '@tanstack/react-start/server'
-import { z } from 'zod'
 import { clientIp, takeRate } from '@shopnex/auth'
 import { createLogger } from '@shopnex/log'
 import { publicFn } from '@/lib/server-fn'
+import { forgotInput } from './forgot.schema'
 import { sendResetLink } from './send-link'
 
 const log = createLogger('password-reset')
 const HOUR_MS = 60 * 60_000
-
-export const forgotInput = z.object({ email: z.string().trim().toLowerCase().pipe(z.email('Enter an email address')) })
 
 // Public: whoever forgot their password is not signed in. It answers the same, and as fast, whether or not the address
 // has an account: the limits count every address, and the rest happens after the answer.
