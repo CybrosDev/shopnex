@@ -32,6 +32,7 @@ import { Route as AdminSetupRouteImport } from './routes/admin/setup'
 import { Route as AdminSignupRouteImport } from './routes/admin/signup'
 import { Route as AdminStaffRouteImport } from './routes/admin/staff'
 import { Route as AdminTranslationsRouteImport } from './routes/admin/translations'
+import { Route as AdminTwoFactorRouteImport } from './routes/admin/two-factor'
 import { Route as AdminWelcomeRouteImport } from './routes/admin/welcome'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as CheckoutTokenRouteImport } from './routes/checkout/$token'
@@ -192,6 +193,11 @@ const AdminStaffRoute = AdminStaffRouteImport.update({
 const AdminTranslationsRoute = AdminTranslationsRouteImport.update({
   id: '/translations',
   path: '/translations',
+  getParentRoute: () => AdminRouteRoute,
+} as any)
+const AdminTwoFactorRoute = AdminTwoFactorRouteImport.update({
+  id: '/two-factor',
+  path: '/two-factor',
   getParentRoute: () => AdminRouteRoute,
 } as any)
 const AdminWelcomeRoute = AdminWelcomeRouteImport.update({
@@ -459,6 +465,7 @@ export interface FileRoutesByFullPath {
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
   '/admin/translations': typeof AdminTranslationsRoute
+  '/admin/two-factor': typeof AdminTwoFactorRoute
   '/admin/welcome': typeof AdminWelcomeRoute
   '/api/$': typeof ApiSplatRoute
   '/checkout/$token': typeof CheckoutTokenRoute
@@ -528,6 +535,7 @@ export interface FileRoutesByTo {
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
   '/admin/translations': typeof AdminTranslationsRoute
+  '/admin/two-factor': typeof AdminTwoFactorRoute
   '/admin/welcome': typeof AdminWelcomeRoute
   '/api/$': typeof ApiSplatRoute
   '/checkout/$token': typeof CheckoutTokenRoute
@@ -600,6 +608,7 @@ export interface FileRoutesById {
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
   '/admin/translations': typeof AdminTranslationsRoute
+  '/admin/two-factor': typeof AdminTwoFactorRoute
   '/admin/welcome': typeof AdminWelcomeRoute
   '/api/$': typeof ApiSplatRoute
   '/checkout/$token': typeof CheckoutTokenRoute
@@ -673,6 +682,7 @@ export interface FileRouteTypes {
     | '/admin/signup'
     | '/admin/staff'
     | '/admin/translations'
+    | '/admin/two-factor'
     | '/admin/welcome'
     | '/api/$'
     | '/checkout/$token'
@@ -742,6 +752,7 @@ export interface FileRouteTypes {
     | '/admin/signup'
     | '/admin/staff'
     | '/admin/translations'
+    | '/admin/two-factor'
     | '/admin/welcome'
     | '/api/$'
     | '/checkout/$token'
@@ -813,6 +824,7 @@ export interface FileRouteTypes {
     | '/admin/signup'
     | '/admin/staff'
     | '/admin/translations'
+    | '/admin/two-factor'
     | '/admin/welcome'
     | '/api/$'
     | '/checkout/$token'
@@ -1032,6 +1044,13 @@ declare module '@tanstack/react-router' {
       path: '/translations'
       fullPath: '/admin/translations'
       preLoaderRoute: typeof AdminTranslationsRouteImport
+      parentRoute: typeof AdminRouteRoute
+    }
+    '/admin/two-factor': {
+      id: '/admin/two-factor'
+      path: '/two-factor'
+      fullPath: '/admin/two-factor'
+      preLoaderRoute: typeof AdminTwoFactorRouteImport
       parentRoute: typeof AdminRouteRoute
     }
     '/admin/welcome': {
@@ -1560,6 +1579,7 @@ interface AdminRouteRouteChildren {
   AdminSignupRoute: typeof AdminSignupRoute
   AdminStaffRoute: typeof AdminStaffRoute
   AdminTranslationsRoute: typeof AdminTranslationsRoute
+  AdminTwoFactorRoute: typeof AdminTwoFactorRoute
   AdminWelcomeRoute: typeof AdminWelcomeRoute
   AdminIndexRoute: typeof AdminIndexRoute
   AdminAutomationsIdRoute: typeof AdminAutomationsIdRoute
@@ -1590,6 +1610,7 @@ const AdminRouteRouteChildren: AdminRouteRouteChildren = {
   AdminSignupRoute: AdminSignupRoute,
   AdminStaffRoute: AdminStaffRoute,
   AdminTranslationsRoute: AdminTranslationsRoute,
+  AdminTwoFactorRoute: AdminTwoFactorRoute,
   AdminWelcomeRoute: AdminWelcomeRoute,
   AdminIndexRoute: AdminIndexRoute,
   AdminAutomationsIdRoute: AdminAutomationsIdRoute,

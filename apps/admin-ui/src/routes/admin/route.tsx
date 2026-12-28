@@ -49,6 +49,12 @@ export const Route = createFileRoute('/admin')({
       if (!access.setupComplete) throw redirect({ to: '/admin/setup' })
       return { access }
     }
+    // GetStore hook: the second step of a login, so nobody is signed in yet
+    if (location.pathname === '/admin/two-factor') {
+      if (!access.setupComplete) throw redirect({ to: '/admin/setup' })
+      if (access.session) throw redirect({ to: '/admin' })
+      return { access }
+    }
     if (location.pathname.startsWith('/admin/invite/')) {
       if (!access.setupComplete) throw redirect({ to: '/admin/setup' })
       return { access }
