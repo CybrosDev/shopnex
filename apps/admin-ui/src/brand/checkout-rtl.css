@@ -19,12 +19,20 @@ html[dir='rtl'] {
     margin-right: 0.5rem;
     margin-left: 0;
   }
+  /* A pickup point's details, under its name */
+  & .pl-7 {
+    padding-right: 1.75rem;
+    padding-left: 0;
+  }
   & [data-slot='field-error'] ul {
     margin-right: 1rem;
     margin-left: 0;
   }
-  /* What a buyer typed reads in its own direction: an email, "1 Main St" */
+  /* What a buyer typed or picks reads in its own direction: an email, "1 Main St" */
   & address div,
+  & [role='listbox'] button,
+  & label:has([name='pickupPointChoice']) span,
+  & [id^='pickup-details'] p,
   & :is(input:is([type='email'], [type='tel'], [type='text'], :not([type])), textarea) {
     unicode-bidi: plaintext;
     text-align: right;
