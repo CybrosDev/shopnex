@@ -10,6 +10,7 @@ import { createApiToken } from '@shopnex/tenancy'
 import { createClient, handleMcpRequest } from '../../../../packages/mcp/src/getstore/http'
 import { assistantTokenName } from '@/lib/assistants'
 import { resolveAccessToken, sealToken } from './access'
+import { withoutRefunds } from './cancel-unpaid'
 import { createCodes, packRequest, registerClient } from './oauth'
 import { inCents } from './shop-client'
 
@@ -103,7 +104,8 @@ mcp.all('/', async (c) => {
     // Straight into the API in this process, which checks the token's permissions on every call
     fetch: async (input, init) => api.fetch(new Request(input, init)),
   })
-  return handleMcpRequest(c.req.raw, inCents(client, access.shop.currency), {
+  const safe = withoutRefunds(client, access.shop.id, access.token.scopes)
+  return handleMcpRequest(c.req.raw, inCents(safe, access.shop.currency), {
     readOnly: !hasScope(access.token.scopes, 'write_products'),
   })
 })

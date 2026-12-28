@@ -14,11 +14,15 @@ const { db, prepareDatabase, requireEmbeddedDatabase } = await import('@shopnex/
 requireEmbeddedDatabase()
 const { shops, user } = await import('@shopnex/core/schema')
 const { shopMembers } = await import('@shopnex/tenancy/schema')
+const { channels } = await import('@shopnex/channels/schema')
+const { FINANCIAL_STATUSES, orders, orderTransactions } = await import('@shopnex/orders/schema')
 const { createApiToken, listApiTokens, revokeApiToken } = await import('@shopnex/tenancy')
 const { app: api } = await import('@shopnex/api')
 const { assistantScopes } = await import('../src/lib/assistants')
 const { sealToken } = await import('../src/mcp/access')
 const { mcp } = await import('../src/mcp/server')
+const { cancelUnpaid } = await import('../src/mcp/cancel-unpaid')
+const { inCents } = await import('../src/mcp/shop-client')
 const { approve } = await import('../src/mcp/approval')
 
 const SHOP = 'shop-1'
@@ -186,8 +190,119 @@ test('connects from the refused first request to the tools', async () => {
       clientInfo: { name: 'test', version: '1' },
     }),
   )
+  assert.equal(hello.result.serverInfo.title, 'GetStore')
+  assert.doesNotMatch(JSON.stringify(hello.result), /shopnex/i)
+  assert.doesNotMatch(hello.result.instructions, /refund/)
   assert.match(hello.result.instructions, /hundredths of the currency/)
   assert.doesNotMatch(hello.result.instructions, /smallest currency unit/)
+})
+
+test('every tool has a title and is marked as looking or changing, never both', async () => {
+  const { sealed } = await connect('lists', 'owner')
+  const { result } = await (await call(sealed, 'tools/list')).json()
+  type Listed = { name: string; title?: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean } }
+  const tools: Listed[] = result.tools
+  for (const { name, title, annotations } of tools) {
+    assert.ok(title, name)
+    assert.notEqual(annotations.readOnlyHint, annotations.destructiveHint, name)
+  }
+  assert.equal(tools.find((t) => t.name === 'update_variant')!.annotations.destructiveHint, true)
+})
+
+test('answers leave out internal fields', async () => {
+  const { sealed } = await connect('looks', 'owner')
+  await db.update(shops).set({ taxId: 'NTN-123' })
+  const { result } = await (await call(sealed, 'tools/call', { name: 'get_shop', arguments: {} })).json()
+  const shop = JSON.parse(result.content[0].text)
+  assert.equal(shop.currency, 'PKR')
+  assert.ok(!('taxId' in shop) && !('metadata' in shop))
+})
+
+type Status = (typeof FINANCIAL_STATUSES)[number]
+let orderNumber = 2000
+async function makeOrder(financialStatus: Status) {
+  const channel = { shopId: SHOP, handle: `channel-${++orderNumber}`, name: 'Shop' }
+  const [{ id: channelId }] = (await db.insert(channels).values(channel).returning()) as [{ id: string }]
+  const amounts = { subtotalCents: 500, totalCents: 500, currency: 'PKR' }
+  const values = { shopId: SHOP, channelId, orderNumber, email: 'buyer@example.test', financialStatus, ...amounts }
+  const [order] = await db.insert(orders).values(values).returning()
+  if (financialStatus !== 'pending')
+    await db.insert(orderTransactions).values({
+      orderId: order!.id,
+      kind: 'sale',
+      status: 'success',
+      gateway: 'manual',
+      amountCents: financialStatus === 'partially_paid' ? 200 : 500,
+      currency: 'PKR',
+      externalId: 'pay_123',
+    })
+  return order!.id
+}
+const readOrder = async (token: string, id: string) => {
+  const url = `http://localhost:3000/api/v1/admin/orders/${id}`
+  const order = await (await api.fetch(new Request(url, { headers: bearer(token) }))).json()
+  assert.equal(order.id, id)
+  return order
+}
+
+test('an order is told without its payment references', async () => {
+  const { sealed } = await connect('reads-order', 'owner')
+  const args = { name: 'get_order', arguments: { id: await makeOrder('paid') } }
+  const { result } = await (await call(sealed, 'tools/call', args)).json()
+  const [payment] = JSON.parse(result.content[0].text).transactions
+  assert.equal(payment.amountCents, 50000)
+  assert.ok(!('externalId' in payment) && !('notifyCustomer' in payment))
+})
+
+test("a custom field named like one of ours is kept, the customer's internal ids are not", async () => {
+  const row = { id: 'c', shopId: SHOP, userId: null, customFields: { metadata: 'VIP' } }
+  const client = { get: async () => ({ items: [row], total: 1 }), send: async () => null }
+  assert.deepEqual(await inCents(client as never, 'PKR').get('/customers'), {
+    items: [{ id: 'c', customFields: { metadata: 'VIP' } }],
+    total: 1,
+  })
+})
+
+test('cancels unpaid orders only', async () => {
+  const { sealed, bare } = await connect('cancels', 'owner')
+  const cancel = async (status: Status, confirm: boolean) => {
+    const id = await makeOrder(status)
+    const args = { id, reason: 'customer', restock: false, confirm }
+    const { result } = await (await call(sealed, 'tools/call', { name: 'cancel_order', arguments: args })).json()
+    const { cancelledAt } = await readOrder(bare, id)
+    return { text: result.content[0].text as string, cancelled: Boolean(cancelledAt) }
+  }
+  for (const status of FINANCIAL_STATUSES.filter((s) => s !== 'pending'))
+    for (const confirm of [false, true]) {
+      const { text, cancelled } = await cancel(status, confirm)
+      assert.match(text, /cannot be cancelled here/, status)
+      assert.equal(cancelled, false, status)
+    }
+  assert.match((await cancel('pending', false)).text, /Not done yet/)
+  const done = await cancel('pending', true)
+  assert.equal(done.cancelled, true, done.text)
+})
+
+test('a payment that arrives after the check stops the cancellation, and nothing is refunded', async () => {
+  const { bare } = await connect('races', 'owner')
+  for (const status of FINANCIAL_STATUSES.filter((s) => s !== 'pending')) {
+    const id = await makeOrder(status)
+    await assert.rejects(cancelUnpaid(SHOP, id, { reason: 'customer', restock: false }), undefined, status)
+    const order = await readOrder(bare, id)
+    assert.equal(order.cancelledAt, null, status)
+    assert.equal(order.financialStatus, status)
+    assert.deepEqual(
+      order.transactions.map((t: { kind: string }) => t.kind),
+      ['sale'],
+      status,
+    )
+  }
+})
+
+test('an unexpected error while cancelling tells the assistant nothing about the database', async () => {
+  await assert.rejects(cancelUnpaid(SHOP, 'not-a-uuid', { reason: 'customer', restock: false }), {
+    message: 'Could not cancel the order. Try again later',
+  })
 })
 
 test('allowing is a POST for managers only', () => {

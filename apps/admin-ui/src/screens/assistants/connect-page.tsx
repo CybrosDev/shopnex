@@ -72,7 +72,7 @@ export function ConnectPage({ canConnect, request, packed }: Props) {
             checked={write}
             onChange={() => setWrite(true)}
             label="Look and make changes"
-            hint="Also edit products, prices, stock and discounts, and mark orders paid, shipped or cancelled (which can refund them)."
+            hint="Also edit products, prices, stock and discounts, mark orders paid or shipped, and cancel unpaid orders."
           />
         </fieldset>
         <Choice
