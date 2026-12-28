@@ -44,9 +44,20 @@ function withItemPrices(value: unknown) {
   return { ...value, items }
 }
 
+// Some tools pass on whole rows. Assistant directories allow only what answers the question
+const INTERNAL = ['shopId', 'userId', 'externalId', 'notifyCustomer', 'metadata', 'taxId']
+
+function withoutInternals(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutInternals)
+  if (value === null || typeof value !== 'object') return value
+  const kept = Object.entries(value).filter(([key]) => !INTERNAL.includes(key))
+  // The merchant names custom fields, so one may share a name with ours
+  return Object.fromEntries(kept.map(([key, v]) => [key, key === 'customFields' ? v : withoutInternals(v)]))
+}
+
 export const inCents = (api: ShopnexClient, currency: string): ShopnexClient => ({
   get: async <T>(path: string, query?: Parameters<ShopnexClient['get']>[1]) =>
-    withItemPrices(convertMoney(await api.get(path, query), currency, fromApi)) as T,
+    withItemPrices(convertMoney(withoutInternals(await api.get(path, query)), currency, fromApi)) as T,
   send: async <T>(method: Parameters<ShopnexClient['send']>[0], path: string, body?: unknown) =>
     convertMoney(await api.send(method, path, convertMoney(body, currency, toApi)), currency, fromApi) as T,
 })
