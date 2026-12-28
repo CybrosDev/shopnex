@@ -14,7 +14,8 @@ import { INTENT_HEADER, INVITATION_HEADER, isSignInIntent, type SignInIntent } f
 import { SIGNUP_LIMIT_MESSAGE, checkSignupRate, clientIpHeaders } from './signup-limit'
 import { INVITATION_EXPIRES_IN_DAYS, SUPER_ADMIN_ROLE } from './roles'
 import { shopInvitations, shopMembers } from '@shopnex/tenancy/schema'
-import { shops as shopsTable, user as userTable } from '@shopnex/core/schema'
+import { shops as shopsTable } from '@shopnex/core/schema'
+import { forgetTrustedDevices, twoFactorPlugins, twoFactorTable, userTable } from './getstore/two-factor' // GetStore hook
 
 // A provider is enabled only when both its credentials are set. disableImplicitSignUp: a first-time visitor gets an
 // account only when the page says so (requestSignUp), so the login page never creates one by accident.
@@ -91,7 +92,8 @@ export const auth = betterAuth({
   database: drizzleAdapter(db, {
     provider: 'pg',
     schema: {
-      user: userTable,
+      user: userTable, // GetStore hook: ours, with the two-factor column
+      twoFactor: twoFactorTable, // GetStore hook
       session,
       account,
       verification,
@@ -100,7 +102,12 @@ export const auth = betterAuth({
       shopInvitations: shopInvitations,
     },
   }),
-  emailAndPassword: { enabled: true, revokeSessionsOnPasswordReset: true }, // GetStore hook: the second option
+  emailAndPassword: {
+    enabled: true,
+    // GetStore hook: a reset signs out every device, and trusted ones ask for a two-factor code again
+    revokeSessionsOnPasswordReset: true,
+    onPasswordReset: ({ user }) => forgetTrustedDevices(user.id),
+  },
   // Better Auth limits sign-in and sign-up requests per address (on in production). CLIENT_IP_HEADER says which header
   // carries the address (cf-connecting-ip behind Cloudflare); open sign-up's hourly caps are in the hook below.
   ...(process.env.CLIENT_IP_HEADER && { advanced: { ipAddress: { ipAddressHeaders: clientIpHeaders() } } }),
@@ -131,6 +138,7 @@ export const auth = betterAuth({
     },
   },
   plugins: [
+    ...twoFactorPlugins, // GetStore hook
     // Google One Tap: the prompt on the login and sign-up pages posts Google's ID token to /one-tap/callback. Goes
     // through the same user hooks as every other sign-up (invitation / open sign-up policy, shop creation). Always
     // registered (a conditional entry would lose the plugin types); without Google credentials the callback just fails.

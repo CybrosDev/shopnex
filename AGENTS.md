@@ -28,26 +28,39 @@ An upstream file is any file that exists on `shopnex-ai/shopnex` `main`. Our fil
 A hook is the one line in an upstream file that loads our code. Mark it with a `GetStore hook` comment. These are the
 only ones allowed:
 
-| File                                                 | What it does                                                                                                                                           |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `apps/admin-ui/src/routes/admin/route.tsx`           | Links our stylesheet, so it loads on admin pages only (a `?url` import and a `links` entry); opens the forgotten password pages to signed-out visitors |
-| `apps/admin-ui/src/screens/auth/login-form.tsx`      | Adds the Forgot password link                                                                                                                          |
-| `apps/admin-ui/src/components/admin/app-sidebar.tsx` | Adds the My profile link to the user menu (an import and a menu item)                                                                                  |
-| `apps/admin-ui/src/routes/admin/settings/ai.tsx`     | Shows our card for connecting an AI assistant in place of upstream's (an import and the element)                                                       |
-| `apps/admin-ui/src/routeTree.gen.ts`                 | Generated: lists our own routes. On a merge conflict, regenerate it (`pnpm dev:app`)                                                                   |
-| `modules/auth/src/index.ts`                          | Turns on signing out every device when a password is reset (one option)                                                                                |
-| `modules/email/src/index.ts`                         | Exports our platform email, `src/getstore/platform-email.ts`                                                                                           |
-| `apps/admin-ui/vite.config.ts`                       | Adds our plugin, which swaps the logo and product name (an import and a plugin entry)                                                                  |
-| `templates/storefront/astro.config.mjs`              | Adds our integration: right-to-left pages and Urdu account text (an import and an `integrations` entry)                                                |
-| `modules/api/src/router.ts`                          | Mounts our adjust-stock route, used by the Inventory app (an import and a router entry)                                                                |
-| `e2e/tests/tenant-isolation.test.ts`                 | Lists our adjust-stock route, which our own test covers (an entry in `PENDING`)                                                                        |
-| `.github/workflows/upgrade.yaml`                     | Runs our upgrade test script, which starts from the upstream release our `main` is on (the `run` line)                                                 |
+| File                                                 | What it does                                                                                                                                                          |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/admin-ui/src/routes/admin/route.tsx`           | Links our stylesheet, so it loads on admin pages only (a `?url` import and a `links` entry); opens the forgotten password and two-factor pages to signed-out visitors |
+| `apps/admin-ui/src/screens/auth/login-form.tsx`      | Adds the Forgot password link; sends people with two-factor login on to the code page                                                                                 |
+| `apps/admin-ui/src/components/admin/app-sidebar.tsx` | Adds the My profile link to the user menu (an import and a menu item)                                                                                                 |
+| `apps/admin-ui/src/routes/admin/settings/ai.tsx`     | Shows our card for connecting an AI assistant in place of upstream's (an import and the element)                                                                      |
+| `apps/admin-ui/src/routeTree.gen.ts`                 | Generated: lists our own routes. On a merge conflict, regenerate it (`pnpm dev:app`)                                                                                  |
+| `modules/auth/src/index.ts`                          | Turns on signing out every device when a password is reset; adds two-factor login (its plugin, two tables and a call on password reset)                               |
+| `modules/auth/package.json`                          | Exports our two-factor client; adds the `two-factor-off` command                                                                                                      |
+| `modules/db/src/index.ts`                            | Adds our own tables after the migrations (an import and one call), from `src/getstore/tables.ts`                                                                      |
+| `modules/db/src/migrate-db.ts`                       | Adds our own tables to the new database, so `shopnex migrate-db` can copy them (an import and one call)                                                               |
+| `apps/admin-ui/package.json`, `pnpm-lock.yaml`       | Adds `uqr`, which draws the two-factor QR code                                                                                                                        |
+| `modules/email/src/index.ts`                         | Exports our platform email, `src/getstore/platform-email.ts`                                                                                                          |
+| `apps/admin-ui/vite.config.ts`                       | Adds our plugin, which swaps the logo and product name (an import and a plugin entry)                                                                                 |
+| `templates/storefront/astro.config.mjs`              | Adds our integration: right-to-left pages and Urdu account text (an import and an `integrations` entry)                                                               |
+| `modules/api/src/router.ts`                          | Mounts our adjust-stock route, used by the Inventory app (an import and a router entry)                                                                               |
+| `e2e/tests/tenant-isolation.test.ts`                 | Lists our adjust-stock route, which our own test covers (an entry in `PENDING`)                                                                                       |
+| `.github/workflows/upgrade.yaml`                     | Runs our upgrade test script, which starts from the upstream release our `main` is on (the `run` line)                                                                |
 
 If something cannot be done without another change to an upstream file, stop and ask. If the answer is yes, add the hook
 to this table in the same commit.
 
 The stylesheet is a link and not a plain CSS import: Vite merges plain imports into the one file that hosted checkout
 loads too.
+
+### Database changes
+
+Never add to `modules/db/migrations`: Drizzle applies only migrations newer than the last one applied, so an upstream
+migration made before ours but merged after it would be skipped without an error. Add SQL that is safe to repeat to
+`modules/db/src/getstore/tables.ts`, with names that start with `getstore_`.
+
+`modules/auth/src/getstore/two-factor.ts` has a copy of upstream's `user` table with our column. When upstream adds a
+column to that table, a test fails until the copy has it too.
 
 ### Right-to-left languages
 

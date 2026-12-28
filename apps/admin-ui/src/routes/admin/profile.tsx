@@ -4,6 +4,7 @@ import { getSocialProviders } from '@/lib/session.functions'
 import { ConnectedAccountsCard } from '@/screens/profile/connected-accounts-card'
 import { PasswordCard } from '@/screens/profile/password-card'
 import { ProfileCard } from '@/screens/profile/profile-card'
+import { TwoFactorCard } from '@/screens/two-factor/two-factor-card'
 
 export const Route = createFileRoute('/admin/profile')({
   validateSearch: (search: Record<string, unknown>): { error?: string } => ({
@@ -23,6 +24,7 @@ function ProfilePage() {
       <PageHeader title="My profile" />
       <ProfileCard user={session.user} />
       <PasswordCard userId={session.user.id} />
+      <TwoFactorCard user={session.user} />
       <ConnectedAccountsCard providers={providers} user={session.user} error={error} />
     </div>
   )

@@ -5,6 +5,7 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { Pool } from 'pg'
 import { guardEmbeddedClient } from './embedded-guard'
 import { log } from './log'
+import { addGetstoreTables } from './getstore/tables' // GetStore hook
 
 // DATABASE_URL is a PostgreSQL connection string, or `pglite:<directory>` / `pglite:memory` for the embedded
 // database (PGlite, PostgreSQL compiled to WebAssembly, running inside this process: no server to install).
@@ -111,7 +112,8 @@ let prepared: Promise<void> | undefined
  * SHOPNEX_AUTO_MIGRATE=true asks this server to do it (one server at a time: there is no lock).
  */
 export function prepareDatabase() {
-  return (prepared ??= created.embedded ? created.embedded.migrate() : (created.migrate?.() ?? Promise.resolve()))
+  prepared ??= created.embedded ? created.embedded.migrate() : (created.migrate?.() ?? Promise.resolve())
+  return prepared.then(() => addGetstoreTables(db)) // GetStore hook: our own tables, after the migrations
 }
 
 export type Db = typeof db

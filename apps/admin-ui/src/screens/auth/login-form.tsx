@@ -12,7 +12,7 @@ import { oauthErrorMessage } from './oauth-errors'
 import { SocialButtons } from '@/components/auth/social-buttons'
 
 // Only same-app admin paths, so ?next= can't be used to send people elsewhere
-const safeNext = (next?: string) => (next?.startsWith('/admin/') && !next.startsWith('//') ? next : '/admin')
+export const safeNext = (next?: string) => (next?.startsWith('/admin/') && !next.startsWith('//') ? next : '/admin')
 
 export function LoginForm({
   providers,
@@ -45,13 +45,18 @@ export function LoginForm({
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     setPending(true)
-    const { error } = await authClient.signIn.email({
+    const { data, error } = await authClient.signIn.email({
       email: String(form.get('email')),
       password: String(form.get('password')),
     })
     if (error) {
       setPending(false)
       toast.error(error.message ?? 'Could not sign in')
+      return
+    }
+    // GetStore hook: the password was right, but this person has two-factor login on (also: safeNext is exported)
+    if ('twoFactorRedirect' in data) {
+      await navigate({ to: '/admin/two-factor', search: { next } })
       return
     }
     // Stay on "Logging in…" until the admin is on screen, so the form can't be submitted twice or look like it failed

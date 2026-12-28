@@ -14,6 +14,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import pg from 'pg'
+import { addGetstoreTables } from './getstore/tables' // GetStore hook
 import {
   MoveDataError,
   assertSchemaVersion,
@@ -61,6 +62,7 @@ async function run() {
     console.log('Creating the tables in PostgreSQL')
     created = true
     await migrate(drizzle({ client: targetClient }), { migrationsFolder: migrations })
+    await addGetstoreTables(drizzle({ client: targetClient })) // GetStore hook: our own tables, as at server start
     await emptyTables(target) // the rows the migrations seed come from the shop's own copy instead
 
     const copied = await moveData(source, target, {

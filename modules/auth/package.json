@@ -13,11 +13,13 @@
     "./signup-limit": "./src/signup-limit.ts",
     "./schema": "./src/auth.schema.ts",
     "./module": "./src/auth.module.ts",
-    "./contract": "./src/auth.contract.ts"
+    "./contract": "./src/auth.contract.ts",
+    "./two-factor-client": "./src/getstore/two-factor-client.ts"
   },
   "scripts": {
     "typecheck": "tsc",
     "create-super-admin": "tsx --env-file=../../.env scripts/create-super-admin.ts",
+    "two-factor-off": "tsx --env-file-if-exists=../../.env scripts/getstore-two-factor-off.ts",
     "test": "tsx --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
