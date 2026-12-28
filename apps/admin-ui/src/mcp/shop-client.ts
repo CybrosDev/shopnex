@@ -35,13 +35,20 @@ function convertMoney(value: unknown, currency: string, direction: (currency: st
   return Object.fromEntries(converted)
 }
 
-/** get_order looks for priceCents, but the API calls an order item's price unitPriceCents */
-function withItemPrices(value: unknown) {
-  if (value === null || typeof value !== 'object' || !('items' in value) || !Array.isArray(value.items)) return value
-  const items = value.items.map((item) =>
-    item?.unitPriceCents === undefined ? item : { ...item, priceCents: item.unitPriceCents },
-  )
-  return { ...value, items }
+type Row = Record<string, unknown>
+const isRow = (value: unknown): value is Row => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** The tools read some fields under another name than the API gives them: an item's price, the buyer, the description */
+function withToolNames(value: unknown) {
+  if (!isRow(value)) return value
+  const row = { ...value }
+  if (Array.isArray(row.items))
+    row.items = row.items.map((item) =>
+      item?.unitPriceCents === undefined ? item : { ...item, priceCents: item.unitPriceCents },
+    )
+  if (isRow(row.customer)) row.customerName ??= row.customer.name
+  if (row.descriptionHtml) row.description = row.descriptionHtml
+  return row
 }
 
 // Some tools pass on whole rows. Assistant directories allow only what answers the question
@@ -57,7 +64,7 @@ function withoutInternals(value: unknown): unknown {
 
 export const inCents = (api: ShopnexClient, currency: string): ShopnexClient => ({
   get: async <T>(path: string, query?: Parameters<ShopnexClient['get']>[1]) =>
-    withItemPrices(convertMoney(withoutInternals(await api.get(path, query)), currency, fromApi)) as T,
+    withToolNames(convertMoney(withoutInternals(await api.get(path, query)), currency, fromApi)) as T,
   send: async <T>(method: Parameters<ShopnexClient['send']>[0], path: string, body?: unknown) =>
     convertMoney(await api.send(method, path, convertMoney(body, currency, toApi)), currency, fromApi) as T,
 })
