@@ -1,4 +1,4 @@
-// The platform's own email, set in the environment: used for password reset links a shop's email may not send.
+// The platform's own email, set in the environment: used for password reset links.
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import * as fx from './fixtures'

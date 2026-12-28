@@ -1,10 +1,10 @@
-// Forgotten password: from the login page to an emailed link to a new password.
-import { eq } from 'drizzle-orm'
+// Forgotten password: from the login page to a new password. The app under test has no platform email, so the link comes from
+// the database; apps/admin-ui/tests/password-reset.test.ts checks the email itself.
+import { and, eq, like } from 'drizzle-orm'
+import { verification } from '@shopnex/auth/schema'
 import { db } from '@shopnex/db'
-import { emailSettings } from '@shopnex/email/schema'
 import { expect, test, type Page } from './test'
-import { Fixtures, PASSWORD, SHOP, authCall, requireApp } from '../lib'
-import { smtpSink } from '../smtp-sink'
+import { APP_URL, Fixtures, PASSWORD, authCall, requireApp } from '../lib'
 
 const NEW_PASSWORD = `${PASSWORD}-new`
 const ANSWER = 'If an account uses this address, we sent a link'
@@ -12,26 +12,13 @@ const DEAD_LINK = 'This link does not work any more'
 // A new address each time: one address gets 3 requests an hour
 const nobody = () => `nobody-${Date.now()}@e2e.test`
 const fx = new Fixtures()
-const sink = smtpSink()
-let previous: typeof emailSettings.$inferSelect | undefined
 
 test.beforeAll(async () => {
   await requireApp()
   await fx.init()
-  const port = await sink.start()
-  ;[previous] = await db.select().from(emailSettings).where(eq(emailSettings.shopId, SHOP))
-  await db.delete(emailSettings).where(eq(emailSettings.shopId, SHOP))
-  await db.insert(emailSettings).values({
-    shopId: SHOP,
-    active: true,
-    config: { preset: 'other', host: '127.0.0.1', port, username: '', fromName: 'Demo', fromEmail: 'hi@e2e.test' },
-  })
 })
 
 test.afterAll(async () => {
-  await db.delete(emailSettings).where(eq(emailSettings.shopId, SHOP))
-  if (previous) await db.insert(emailSettings).values(previous)
-  await sink.stop()
   await fx.cleanup()
 })
 
@@ -45,15 +32,19 @@ async function askForLink(page: Page, email: string) {
   await expect(page.getByText(ANSWER)).toBeVisible()
 }
 
-async function linkFor(email: string) {
-  let link: string | undefined
-  await expect(() => {
-    // Undoes quoted-printable, which wraps long lines and writes = as =3D
-    const mail = sink.messages.filter((m) => m.includes(`To: ${email}`)).at(-1) ?? ''
-    link = /http\S+\/admin\/reset-password#token=[\w-]+/.exec(mail.replaceAll('=\r\n', '').replaceAll('=3D', '='))?.[0]
-    expect(link).toBeTruthy()
+const PREFIX = 'reset-password:'
+async function linkFor(userId: string) {
+  let token: string | undefined
+  // Made after the page has answered
+  await expect(async () => {
+    const [row] = await db
+      .select()
+      .from(verification)
+      .where(and(eq(verification.value, userId), like(verification.identifier, `${PREFIX}%`)))
+    token = row?.identifier.slice(PREFIX.length)
+    expect(token).toBeTruthy()
   }).toPass()
-  return link!
+  return `${APP_URL}/admin/reset-password#token=${token}`
 }
 
 async function setPassword(page: Page, password: string, confirm = password) {
@@ -67,7 +58,7 @@ const signIn = async (email: string, password: string) => (await authCall('/sign
 test('a staff member resets a forgotten password, and the link works once', async ({ page }) => {
   const staff = await fx.account('member')
   await askForLink(page, staff.email)
-  const link = await linkFor(staff.email)
+  const link = await linkFor(staff.id)
 
   await page.goto(link)
   await expect(page.getByLabel('New password', { exact: true })).toBeVisible()
@@ -99,16 +90,13 @@ test('an address typed while the page is still loading is not lost', async ({ pa
 })
 
 test('an unknown address gets the same answer', async ({ page }) => {
-  const before = sink.messages.length
   await askForLink(page, nobody())
-  await page.waitForTimeout(500)
-  expect(sink.messages.length).toBe(before)
 })
 
 test('a new link opened in a tab that shows a dead one works', async ({ page }) => {
   const staff = await fx.account('member')
   await askForLink(page, staff.email)
-  const link = await linkFor(staff.email)
+  const link = await linkFor(staff.id)
   await page.goto('/admin/reset-password')
   await expect(page.getByText(DEAD_LINK)).toBeVisible()
   // Only what is after # changes, so the page does not load again
@@ -132,7 +120,7 @@ test('the page without a link says what to do', async ({ page }) => {
 test('someone signed in can use the link, and is signed out by it', async ({ page }) => {
   const staff = await fx.account('member')
   await askForLink(page, staff.email)
-  const link = await linkFor(staff.email)
+  const link = await linkFor(staff.id)
   await page.getByRole('link', { name: 'Back to login' }).click()
   await page.getByLabel('Email').fill(staff.email)
   await page.getByLabel('Password').fill(PASSWORD)

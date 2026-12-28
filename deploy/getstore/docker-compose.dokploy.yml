@@ -11,8 +11,7 @@
 #   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (optional): Google sign-in. Redirect URI: <APP_URL>/api/auth/callback/google
 #     It also turns on the One Tap prompt, which needs APP_URL under Authorized JavaScript origins.
 #   PLATFORM_SMTP_HOST, PLATFORM_SMTP_PORT (default 587), PLATFORM_SMTP_USERNAME, PLATFORM_SMTP_PASSWORD, PLATFORM_EMAIL_FROM:
-#     the platform's own email. It sends password reset links when a shop's email may not or cannot; without it those
-#     links are not sent.
+#     the platform's own email. It sends the admin's password reset links; without it they are not sent.
 #   GETSTORE_VERSION (optional): sha-<commit> pins every image to that build, to roll back. Default: main
 #   DATABASE_ADMIN_URL (optional): a superuser URL for db-init, e.g. postgres://postgres:pw@host.docker.internal:5432/postgres.
 #     Without it db-init uses DATABASE_URL's user, which then needs CREATEDB.

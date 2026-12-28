@@ -1,5 +1,5 @@
-// Forgotten password: which email may send the link, and what the link does. Real SMTP servers on localhost, one for
-// the shops and one for the platform, so a test can tell who sent it.
+// Forgotten password: who sends the link, and what it does. Real SMTP servers on localhost, one for the shops and one
+// for the platform, so a test can tell who sent it.
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { smtpSink } from '../../../e2e/smtp-sink'
@@ -16,7 +16,7 @@ const { shopMembers } = await import('@shopnex/tenancy/schema')
 const { emailSettings } = await import('@shopnex/email/schema')
 const { auth, withSignUpAllowed } = await import('@shopnex/auth')
 const { adapter, internalAdapter } = await auth.$context
-const { reasonOf, senderShop, sendResetLink, takeRequest } = await import('../src/screens/password-reset/send-link')
+const { reasonOf, sendResetLink, takeRequest } = await import('../src/screens/password-reset/send-link')
 
 const OLD = 'old-password-123'
 const NEW = 'new-password-456'
@@ -38,13 +38,20 @@ beforeEach(() => {
 })
 after(() => Promise.all([shopMail.stop(), platformMail.stop()]))
 
-async function shop({ active = true, port = shopPort } = {}) {
+async function shop() {
   const id = `shop-${++count}`
   await db.insert(shops).values({ id, name: id, slug: id })
   await db.insert(emailSettings).values({
     shopId: id,
-    active,
-    config: { preset: 'other', host: '127.0.0.1', port, username: '', fromName: '', fromEmail: 'hi@shop.test' },
+    active: true,
+    config: {
+      preset: 'other',
+      host: '127.0.0.1',
+      port: shopPort,
+      username: '',
+      fromName: '',
+      fromEmail: 'hi@shop.test',
+    },
   })
   return id
 }
@@ -66,80 +73,22 @@ const tokenIn = (raw: string | undefined) => {
 const reset = (token: string, newPassword = NEW) => auth.api.resetPassword({ body: { token, newPassword } })
 const signIn = (email: string, password: string) => auth.api.signInEmail({ body: { email, password } })
 
-describe('the shop whose email may send the link', () => {
-  test('a member of one shop: that shop, whoever else works there', async () => {
-    const s = await shop()
-    await person([s, 'owner'])
-    await person([s, 'admin'])
-    assert.equal(await senderShop(await person([s, 'member'])), s)
-  })
-  test('an owner with no other managers: their shop', async () => {
-    const s = await shop()
-    const owner = await person([s, 'owner'])
-    await person([s, 'member'])
-    assert.equal(await senderShop(owner), s)
-  })
-  for (const other of ['admin', 'owner'])
-    test(`an owner whose shop has another ${other}: none`, async () => {
-      const s = await shop()
-      const owner = await person([s, 'owner'])
-      await person([s, other])
-      assert.equal(await senderShop(owner), null)
-    })
-  test('the only admin, under an owner: that shop', async () => {
-    const s = await shop()
-    await person([s, 'owner'])
-    assert.equal(await senderShop(await person([s, 'admin'])), s)
-  })
-  test('one of two admins: none', async () => {
-    const s = await shop()
-    await person([s, 'admin'])
-    assert.equal(await senderShop(await person([s, 'admin'])), null)
-  })
-  test('a member of two shops: none', async () => {
-    assert.equal(await senderShop(await person([await shop(), 'member'], [await shop(), 'member'])), null)
-  })
-  test('a member of no shop: none', async () => {
-    assert.equal(await senderShop(await person()), null)
-  })
-  test('a superadmin who owns one shop: none', async () => {
-    const owner = await person([await shop(), 'owner'])
-    assert.equal(await senderShop({ ...owner, role: 'superadmin' }), null)
-  })
-})
-
 describe('sending', () => {
-  test("the shop's email sends it when allowed", async () => {
+  test("the platform's email sends it, never the shop's: whoever set that server up could read the link", async () => {
     const owner = await person([await shop(), 'owner'])
-    await sendResetLink(owner.email)
-    tokenIn(shopMail.messages[0])
-    assert.equal(platformMail.messages.length, 0)
-  })
-  test('a superadmin gets it from the platform email', async () => {
-    const owner = await person([await shop(), 'owner'])
-    await internalAdapter.updateUser(owner.id, { role: 'superadmin' })
     await sendResetLink(owner.email)
     tokenIn(platformMail.messages[0])
+    assert.match(platformMail.messages[0]!, /^From: no-reply@platform\.test/m)
     assert.equal(shopMail.messages.length, 0)
-  })
-  test('shop email off: the platform email sends it', async () => {
-    const owner = await person([await shop({ active: false }), 'owner'])
-    await sendResetLink(owner.email)
-    tokenIn(platformMail.messages[0])
-  })
-  test('shop email server down: the platform email sends it', async () => {
-    const owner = await person([await shop({ port: 1 }), 'owner'])
-    await sendResetLink(owner.email)
-    tokenIn(platformMail.messages[0])
   })
   test('an unknown address sends nothing', async () => {
     await sendResetLink('nobody@example.test')
     assert.equal(shopMail.messages.length + platformMail.messages.length, 0)
   })
   test('capitals and spaces around the address do not matter', async () => {
-    const owner = await person([await shop(), 'owner'])
+    const owner = await person()
     await sendResetLink(`  ${owner.email.toUpperCase()} `)
-    tokenIn(shopMail.messages[0])
+    tokenIn(platformMail.messages[0])
   })
 })
 
@@ -164,10 +113,10 @@ test('a database error is logged without its values: one of them is the token', 
 
 describe('the link', () => {
   test('works once, replaces the password and signs out every device', async () => {
-    const owner = await person([await shop(), 'owner'])
+    const owner = await person()
     assert.equal((await internalAdapter.listSessions(owner.id)).length, 1)
     await sendResetLink(owner.email)
-    const token = tokenIn(shopMail.messages[0])
+    const token = tokenIn(platformMail.messages[0])
     await reset(token)
     assert.equal((await internalAdapter.listSessions(owner.id)).length, 0)
     await assert.rejects(signIn(owner.email, OLD))
@@ -175,28 +124,28 @@ describe('the link', () => {
     await assert.rejects(reset(token, 'third-password-789'), /invalid token/i)
   })
   test('a newer link cancels the older one', async () => {
-    const owner = await person([await shop(), 'owner'])
+    const owner = await person()
     await sendResetLink(owner.email)
     await sendResetLink(owner.email)
-    await assert.rejects(reset(tokenIn(shopMail.messages[0])), /invalid token/i)
-    await reset(tokenIn(shopMail.messages[1]))
+    await assert.rejects(reset(tokenIn(platformMail.messages[0])), /invalid token/i)
+    await reset(tokenIn(platformMail.messages[1]))
   })
   test('lasts one hour', async () => {
-    const owner = await person([await shop(), 'owner'])
+    const owner = await person()
     await sendResetLink(owner.email)
     const where = [{ field: 'value', value: owner.id }]
     const row = await adapter.findOne<{ expiresAt: Date }>({ model: 'verification', where })
     const minutes = (row!.expiresAt.getTime() - Date.now()) / 60_000
     assert.ok(minutes > 59 && minutes <= 60, `${minutes} minutes`)
     await adapter.update({ model: 'verification', where, update: { expiresAt: new Date(Date.now() - 1000) } })
-    await assert.rejects(reset(tokenIn(shopMail.messages[0])), /invalid token/i)
+    await assert.rejects(reset(tokenIn(platformMail.messages[0])), /invalid token/i)
   })
   test('a Google-only account gets a password and keeps Google', async () => {
-    const owner = await person([await shop(), 'owner'])
+    const owner = await person()
     const where = [{ field: 'userId', value: owner.id }]
     await adapter.update({ model: 'account', where, update: { providerId: 'google', password: null } })
     await sendResetLink(owner.email)
-    await reset(tokenIn(shopMail.messages[0]))
+    await reset(tokenIn(platformMail.messages[0]))
     const accounts = await internalAdapter.findAccounts(owner.id)
     assert.deepEqual(accounts.map((a) => a.providerId).sort(), ['credential', 'google'])
     await signIn(owner.email, NEW)
