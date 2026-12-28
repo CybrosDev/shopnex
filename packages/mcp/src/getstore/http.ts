@@ -23,7 +23,7 @@ const { run: cancel } = cancelOrder
 Object.assign(cancelOrder, {
   description:
     'Cancels an unpaid order and optionally puts its stock back. An order with a payment can only be cancelled in the ' +
-    'GetStore admin. This cannot be undone. Always show the user the order first.',
+    'GetStore admin. This cannot be undone.',
   run: async (args: Parameters<typeof cancel>[0], client: ShopnexClient) => {
     const order = await client.get<{ orderNumber: number; financialStatus: string; cancelledAt: string | null }>(
       `/orders/${args.id}`,
@@ -37,12 +37,32 @@ Object.assign(cancelOrder, {
   },
 })
 
-type Listed = { annotations: { readOnlyHint: boolean } }
-// Assistant directories want every tool that changes something marked, also the ones without a confirm step
-const markChanges = (tool: Listed) => ({
-  ...tool,
-  annotations: { ...tool.annotations, destructiveHint: !tool.annotations.readOnlyHint },
-})
+// Assistant directories refuse tool texts that instruct the model or point to other tools
+const PLAIN_WORDS = [
+  [' Call first to know the currency.', ''],
+  [' Use get_product for the details of one.', ''],
+  ['until publish_product', 'until it is published'],
+  [
+    ' For several variants, create the product, then edit it in the admin.',
+    ' More variants can be added in the admin.',
+  ],
+  [' (see publish_product / archive_product)', ''],
+  [' (see update_variant)', ''],
+  ['(ids from get_product)', '(its id is in the product details)'],
+  ['until activate_discount', 'until it is turned on'],
+  [', and ask the user first', ''],
+] as const
+
+type Listed = { title: string; annotations: { readOnlyHint: boolean } }
+
+function forDirectories(tools: Listed[]) {
+  const plain = PLAIN_WORDS.reduce((text, [from, to]) => text.replaceAll(from, to), JSON.stringify(tools))
+  return (JSON.parse(plain) as Listed[]).map((tool) => ({
+    ...tool,
+    // They want every tool that changes something marked, also the ones without a confirm step
+    annotations: { ...tool.annotations, title: tool.title, destructiveHint: !tool.annotations.readOnlyHint },
+  }))
+}
 
 async function asGetStore(response: Response) {
   if (!response.headers.get('content-type')?.includes('application/json')) return response
@@ -50,7 +70,7 @@ async function asGetStore(response: Response) {
   const { result } = body
   if (result?.serverInfo) Object.assign(result.serverInfo, { name: 'getstore', title: 'GetStore' })
   if (result?.instructions) result.instructions = inOurWords(result.instructions)
-  if (result?.tools) result.tools = result.tools.map(markChanges)
+  if (result?.tools) result.tools = forDirectories(result.tools)
   return Response.json(body, response)
 }
 

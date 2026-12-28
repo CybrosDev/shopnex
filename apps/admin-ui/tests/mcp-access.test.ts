@@ -201,13 +201,32 @@ test('connects from the refused first request to the tools', async () => {
 test('every tool has a title and is marked as looking or changing, never both', async () => {
   const { sealed } = await connect('lists', 'owner')
   const { result } = await (await call(sealed, 'tools/list')).json()
-  type Listed = { name: string; title?: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean } }
+  type Listed = {
+    name: string
+    title?: string
+    annotations: { title?: string; readOnlyHint: boolean; destructiveHint: boolean }
+  }
   const tools: Listed[] = result.tools
   for (const { name, title, annotations } of tools) {
     assert.ok(title, name)
+    assert.equal(annotations.title, title, name)
     assert.notEqual(annotations.readOnlyHint, annotations.destructiveHint, name)
   }
   assert.equal(tools.find((t) => t.name === 'update_variant')!.annotations.destructiveHint, true)
+})
+
+test('no tool text instructs the assistant or names another tool', async () => {
+  const { sealed } = await connect('reads', 'owner')
+  const { result } = await (await call(sealed, 'tools/list')).json()
+  const tools: { name: string; description: string; inputSchema: unknown }[] = result.tools
+  const names = tools.map((t) => t.name)
+  for (const { name, description, inputSchema } of tools) {
+    const text = description + JSON.stringify(inputSchema)
+    assert.doesNotMatch(text, /\b(always|never|call first|ask the user|tell the user|show the user)\b/i, name)
+    const named = names.filter((other) => other !== name && text.includes(other))
+    assert.deepEqual(named, [], name)
+  }
+  assert.match(tools.find((t) => t.name === 'create_product_draft')!.description, /until it is published/)
 })
 
 test('answers leave out internal fields', async () => {
