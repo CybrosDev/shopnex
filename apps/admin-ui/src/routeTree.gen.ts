@@ -17,6 +17,7 @@ import { Route as AdminCollectionsRouteRouteImport } from './routes/admin/collec
 import { Route as AdminConnectAssistantRouteImport } from './routes/admin/connect-assistant'
 import { Route as AdminCustomersRouteRouteImport } from './routes/admin/customers/route'
 import { Route as AdminDiscountsRouteImport } from './routes/admin/discounts'
+import { Route as AdminForgotPasswordRouteImport } from './routes/admin/forgot-password'
 import { Route as AdminGiftCardsRouteImport } from './routes/admin/gift-cards'
 import { Route as AdminImportRouteImport } from './routes/admin/import'
 import { Route as AdminLoginRouteImport } from './routes/admin/login'
@@ -25,6 +26,7 @@ import { Route as AdminOrdersRouteRouteImport } from './routes/admin/orders/rout
 import { Route as AdminPlatformRouteImport } from './routes/admin/platform'
 import { Route as AdminProductsRouteRouteImport } from './routes/admin/products/route'
 import { Route as AdminProfileRouteImport } from './routes/admin/profile'
+import { Route as AdminResetPasswordRouteImport } from './routes/admin/reset-password'
 import { Route as AdminSettingsRouteRouteImport } from './routes/admin/settings/route'
 import { Route as AdminSetupRouteImport } from './routes/admin/setup'
 import { Route as AdminSignupRouteImport } from './routes/admin/signup'
@@ -117,6 +119,11 @@ const AdminDiscountsRoute = AdminDiscountsRouteImport.update({
   path: '/discounts',
   getParentRoute: () => AdminRouteRoute,
 } as any)
+const AdminForgotPasswordRoute = AdminForgotPasswordRouteImport.update({
+  id: '/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => AdminRouteRoute,
+} as any)
 const AdminGiftCardsRoute = AdminGiftCardsRouteImport.update({
   id: '/gift-cards',
   path: '/gift-cards',
@@ -155,6 +162,11 @@ const AdminProductsRouteRoute = AdminProductsRouteRouteImport.update({
 const AdminProfileRoute = AdminProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
+  getParentRoute: () => AdminRouteRoute,
+} as any)
+const AdminResetPasswordRoute = AdminResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
   getParentRoute: () => AdminRouteRoute,
 } as any)
 const AdminSettingsRouteRoute = AdminSettingsRouteRouteImport.update({
@@ -436,11 +448,13 @@ export interface FileRoutesByFullPath {
   '/admin/settings': typeof AdminSettingsRouteRouteWithChildren
   '/admin/connect-assistant': typeof AdminConnectAssistantRoute
   '/admin/discounts': typeof AdminDiscountsRoute
+  '/admin/forgot-password': typeof AdminForgotPasswordRoute
   '/admin/gift-cards': typeof AdminGiftCardsRoute
   '/admin/import': typeof AdminImportRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/platform': typeof AdminPlatformRoute
   '/admin/profile': typeof AdminProfileRoute
+  '/admin/reset-password': typeof AdminResetPasswordRoute
   '/admin/setup': typeof AdminSetupRoute
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
@@ -503,11 +517,13 @@ export interface FileRoutesByTo {
   '/admin/settings': typeof AdminSettingsRouteRouteWithChildren
   '/admin/connect-assistant': typeof AdminConnectAssistantRoute
   '/admin/discounts': typeof AdminDiscountsRoute
+  '/admin/forgot-password': typeof AdminForgotPasswordRoute
   '/admin/gift-cards': typeof AdminGiftCardsRoute
   '/admin/import': typeof AdminImportRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/platform': typeof AdminPlatformRoute
   '/admin/profile': typeof AdminProfileRoute
+  '/admin/reset-password': typeof AdminResetPasswordRoute
   '/admin/setup': typeof AdminSetupRoute
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
@@ -573,11 +589,13 @@ export interface FileRoutesById {
   '/admin/settings': typeof AdminSettingsRouteRouteWithChildren
   '/admin/connect-assistant': typeof AdminConnectAssistantRoute
   '/admin/discounts': typeof AdminDiscountsRoute
+  '/admin/forgot-password': typeof AdminForgotPasswordRoute
   '/admin/gift-cards': typeof AdminGiftCardsRoute
   '/admin/import': typeof AdminImportRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/platform': typeof AdminPlatformRoute
   '/admin/profile': typeof AdminProfileRoute
+  '/admin/reset-password': typeof AdminResetPasswordRoute
   '/admin/setup': typeof AdminSetupRoute
   '/admin/signup': typeof AdminSignupRoute
   '/admin/staff': typeof AdminStaffRoute
@@ -644,11 +662,13 @@ export interface FileRouteTypes {
     | '/admin/settings'
     | '/admin/connect-assistant'
     | '/admin/discounts'
+    | '/admin/forgot-password'
     | '/admin/gift-cards'
     | '/admin/import'
     | '/admin/login'
     | '/admin/platform'
     | '/admin/profile'
+    | '/admin/reset-password'
     | '/admin/setup'
     | '/admin/signup'
     | '/admin/staff'
@@ -711,11 +731,13 @@ export interface FileRouteTypes {
     | '/admin/settings'
     | '/admin/connect-assistant'
     | '/admin/discounts'
+    | '/admin/forgot-password'
     | '/admin/gift-cards'
     | '/admin/import'
     | '/admin/login'
     | '/admin/platform'
     | '/admin/profile'
+    | '/admin/reset-password'
     | '/admin/setup'
     | '/admin/signup'
     | '/admin/staff'
@@ -780,11 +802,13 @@ export interface FileRouteTypes {
     | '/admin/settings'
     | '/admin/connect-assistant'
     | '/admin/discounts'
+    | '/admin/forgot-password'
     | '/admin/gift-cards'
     | '/admin/import'
     | '/admin/login'
     | '/admin/platform'
     | '/admin/profile'
+    | '/admin/reset-password'
     | '/admin/setup'
     | '/admin/signup'
     | '/admin/staff'
@@ -905,6 +929,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminDiscountsRouteImport
       parentRoute: typeof AdminRouteRoute
     }
+    '/admin/forgot-password': {
+      id: '/admin/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/admin/forgot-password'
+      preLoaderRoute: typeof AdminForgotPasswordRouteImport
+      parentRoute: typeof AdminRouteRoute
+    }
     '/admin/gift-cards': {
       id: '/admin/gift-cards'
       path: '/gift-cards'
@@ -959,6 +990,13 @@ declare module '@tanstack/react-router' {
       path: '/profile'
       fullPath: '/admin/profile'
       preLoaderRoute: typeof AdminProfileRouteImport
+      parentRoute: typeof AdminRouteRoute
+    }
+    '/admin/reset-password': {
+      id: '/admin/reset-password'
+      path: '/reset-password'
+      fullPath: '/admin/reset-password'
+      preLoaderRoute: typeof AdminResetPasswordRouteImport
       parentRoute: typeof AdminRouteRoute
     }
     '/admin/settings': {
@@ -1511,11 +1549,13 @@ interface AdminRouteRouteChildren {
   AdminSettingsRouteRoute: typeof AdminSettingsRouteRouteWithChildren
   AdminConnectAssistantRoute: typeof AdminConnectAssistantRoute
   AdminDiscountsRoute: typeof AdminDiscountsRoute
+  AdminForgotPasswordRoute: typeof AdminForgotPasswordRoute
   AdminGiftCardsRoute: typeof AdminGiftCardsRoute
   AdminImportRoute: typeof AdminImportRoute
   AdminLoginRoute: typeof AdminLoginRoute
   AdminPlatformRoute: typeof AdminPlatformRoute
   AdminProfileRoute: typeof AdminProfileRoute
+  AdminResetPasswordRoute: typeof AdminResetPasswordRoute
   AdminSetupRoute: typeof AdminSetupRoute
   AdminSignupRoute: typeof AdminSignupRoute
   AdminStaffRoute: typeof AdminStaffRoute
@@ -1539,11 +1579,13 @@ const AdminRouteRouteChildren: AdminRouteRouteChildren = {
   AdminSettingsRouteRoute: AdminSettingsRouteRouteWithChildren,
   AdminConnectAssistantRoute: AdminConnectAssistantRoute,
   AdminDiscountsRoute: AdminDiscountsRoute,
+  AdminForgotPasswordRoute: AdminForgotPasswordRoute,
   AdminGiftCardsRoute: AdminGiftCardsRoute,
   AdminImportRoute: AdminImportRoute,
   AdminLoginRoute: AdminLoginRoute,
   AdminPlatformRoute: AdminPlatformRoute,
   AdminProfileRoute: AdminProfileRoute,
+  AdminResetPasswordRoute: AdminResetPasswordRoute,
   AdminSetupRoute: AdminSetupRoute,
   AdminSignupRoute: AdminSignupRoute,
   AdminStaffRoute: AdminStaffRoute,

@@ -91,6 +91,10 @@ export function LoginForm({
                 defaultValue={defaults?.password}
                 required
               />
+              {/* GetStore hook */}
+              <FieldDescription>
+                <Link to="/admin/forgot-password">Forgot password?</Link>
+              </FieldDescription>
             </Field>
             <Field>
               <Button data-ph-capture="login" type="submit" disabled={pending || !ready}>

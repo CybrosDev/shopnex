@@ -100,7 +100,7 @@ export const auth = betterAuth({
       shopInvitations: shopInvitations,
     },
   }),
-  emailAndPassword: { enabled: true },
+  emailAndPassword: { enabled: true, revokeSessionsOnPasswordReset: true }, // GetStore hook: the second option
   // Better Auth limits sign-in and sign-up requests per address (on in production). CLIENT_IP_HEADER says which header
   // carries the address (cf-connecting-ip behind Cloudflare); open sign-up's hourly caps are in the hook below.
   ...(process.env.CLIENT_IP_HEADER && { advanced: { ipAddress: { ipAddressHeaders: clientIpHeaders() } } }),
