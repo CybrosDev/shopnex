@@ -9,7 +9,7 @@ import { requestReset } from './functions'
 
 export function ForgotForm() {
   const [sent, setSent] = useState(false)
-  // Before the page is interactive a click would submit the form natively and reload the page
+  // Until the page is interactive the field is locked: what is typed before that would be lost
   const [ready, setReady] = useState(false)
   useEffect(() => setReady(true), [])
   const form = useZodForm(forgotInput, { defaultValues: { email: '' } })
@@ -45,7 +45,14 @@ export function ForgotForm() {
         ) : (
           <form onSubmit={onSubmit} noValidate>
             <FieldGroup>
-              <TextField control={form.control} name="email" label="Email" type="email" autoComplete="email" />
+              <TextField
+                control={form.control}
+                name="email"
+                label="Email"
+                type="email"
+                autoComplete="email"
+                disabled={!ready}
+              />
               <FormError form={form} />
               <Field>
                 <Button type="submit" disabled={isSubmitting || !ready}>

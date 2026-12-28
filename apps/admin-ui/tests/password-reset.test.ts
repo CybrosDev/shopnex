@@ -16,7 +16,7 @@ const { shopMembers } = await import('@shopnex/tenancy/schema')
 const { emailSettings } = await import('@shopnex/email/schema')
 const { auth, withSignUpAllowed } = await import('@shopnex/auth')
 const { adapter, internalAdapter } = await auth.$context
-const { senderShop, sendResetLink } = await import('../src/screens/password-reset/send-link')
+const { reasonOf, senderShop, sendResetLink, takeRequest } = await import('../src/screens/password-reset/send-link')
 
 const OLD = 'old-password-123'
 const NEW = 'new-password-456'
@@ -141,6 +141,25 @@ describe('sending', () => {
     await sendResetLink(`  ${owner.email.toUpperCase()} `)
     tokenIn(shopMail.messages[0])
   })
+})
+
+describe('limits', () => {
+  test('3 requests an hour for one address, from anywhere', async () => {
+    const ask = (ip: string) => takeRequest('busy@example.test', ip)
+    assert.deepEqual([await ask('1.1.1.1'), await ask('1.1.1.2'), await ask('1.1.1.3')], [true, true, true])
+    assert.equal(await ask('1.1.1.4'), false)
+    assert.equal(await ask('1.1.1.5'), false)
+  })
+  test('10 an hour for one visitor, who then cannot use up what other people have', async () => {
+    for (let i = 0; i < 10; i++) assert.equal(await takeRequest(`visitor-${i}@example.test`, '2.2.2.2'), true)
+    for (let i = 0; i < 3; i++) assert.equal(await takeRequest('victim@example.test', '2.2.2.2'), false)
+    assert.equal(await takeRequest('victim@example.test', '3.3.3.3'), true)
+  })
+})
+
+test('a database error is logged without its values: one of them is the token', () => {
+  const error = new Error('Failed query: insert … params: reset-password:TOKEN', { cause: { code: '23505' } })
+  assert.equal(reasonOf(error), 'Error 23505')
 })
 
 describe('the link', () => {

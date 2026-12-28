@@ -9,6 +9,8 @@ import { smtpSink } from '../smtp-sink'
 const NEW_PASSWORD = `${PASSWORD}-new`
 const ANSWER = 'If an account uses this address, we sent a link'
 const DEAD_LINK = 'This link does not work any more'
+// A new address each time: one address gets 3 requests an hour
+const nobody = () => `nobody-${Date.now()}@e2e.test`
 const fx = new Fixtures()
 const sink = smtpSink()
 let previous: typeof emailSettings.$inferSelect | undefined
@@ -36,7 +38,8 @@ test.afterAll(async () => {
 async function askForLink(page: Page, email: string) {
   await page.goto('/admin/login')
   await page.getByRole('link', { name: 'Forgot password?' }).click()
-  await page.waitForURL('**/admin/forgot-password')
+  // Not the address bar: it changes while the login page, which has an Email field too, is still on screen
+  await expect(page.getByText('Forgot your password?')).toBeVisible()
   await page.getByLabel('Email').fill(email)
   await page.getByRole('button', { name: 'Send link' }).click()
   await expect(page.getByText(ANSWER)).toBeVisible()
@@ -68,7 +71,7 @@ test('a staff member resets a forgotten password, and the link works once', asyn
 
   await page.goto(link)
   await expect(page.getByLabel('New password', { exact: true })).toBeVisible()
-  expect(page.url()).not.toContain('token')
+  await expect(page).not.toHaveURL(/token/)
   await setPassword(page, NEW_PASSWORD, 'something else')
   await expect(page.getByText('The passwords do not match')).toBeVisible()
   await setPassword(page, NEW_PASSWORD)
@@ -84,11 +87,40 @@ test('a staff member resets a forgotten password, and the link works once', asyn
   await page.waitForURL('**/admin/forgot-password')
 })
 
+test('an address typed while the page is still loading is not lost', async ({ page }) => {
+  await page.route(/\.js(\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    await route.continue()
+  })
+  await page.goto('/admin/forgot-password', { waitUntil: 'commit' })
+  await page.getByLabel('Email').fill(nobody())
+  await page.getByRole('button', { name: 'Send link' }).click()
+  await expect(page.getByText(ANSWER)).toBeVisible()
+})
+
 test('an unknown address gets the same answer', async ({ page }) => {
   const before = sink.messages.length
-  await askForLink(page, 'nobody-has-this@e2e.test')
+  await askForLink(page, nobody())
   await page.waitForTimeout(500)
   expect(sink.messages.length).toBe(before)
+})
+
+test('a new link opened in a tab that shows a dead one works', async ({ page }) => {
+  const staff = await fx.account('member')
+  await askForLink(page, staff.email)
+  const link = await linkFor(staff.email)
+  await page.goto('/admin/reset-password')
+  await expect(page.getByText(DEAD_LINK)).toBeVisible()
+  // Only what is after # changes, so the page does not load again
+  await page.goto(link)
+  await expect(page.getByLabel('New password', { exact: true })).toBeVisible()
+  await expect(page).not.toHaveURL(/token/)
+  // A reload loses the token, but the link still works
+  await page.reload()
+  await expect(page.getByText('open the link in your email again')).toBeVisible()
+  await page.goto(link)
+  await setPassword(page, NEW_PASSWORD)
+  await page.waitForURL('**/admin/login')
 })
 
 test('the page without a link says what to do', async ({ page }) => {

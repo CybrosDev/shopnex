@@ -19,11 +19,17 @@ export function ResetForm() {
   const form = useZodForm(setPasswordInput, { defaultValues: { newPassword: '', confirmPassword: '' } })
 
   useEffect(() => {
-    const found = new URLSearchParams(window.location.hash.slice(1)).get('token')
-    // React runs this twice in development, and the second time the hash is gone
-    setToken((current) => found ?? current ?? '')
-    // Out of the address bar and the history
-    if (found) window.history.replaceState(window.history.state, '', window.location.pathname)
+    const read = () => {
+      const found = new URLSearchParams(window.location.hash.slice(1)).get('token')
+      // React runs this twice in development, and the second time the hash is gone
+      setToken((current) => found ?? current ?? '')
+      // Out of the address bar and the history
+      if (found) window.history.replaceState(window.history.state, '', window.location.pathname)
+    }
+    read()
+    // Another link opened in this tab changes only the hash, which does not load the page again
+    window.addEventListener('hashchange', read)
+    return () => window.removeEventListener('hashchange', read)
   }, [])
 
   const onSubmit = form.handleSubmit(async ({ newPassword }) => {
@@ -47,12 +53,17 @@ export function ResetForm() {
       <Card>
         <CardHeader>
           <CardTitle>This link does not work any more</CardTitle>
-          <CardDescription>A link works once, for one hour, and a newer one replaces it.</CardDescription>
+          <CardDescription>
+            A link works once, for one hour, and a newer one replaces it. If you only reloaded this page, open the link
+            in your email again.
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          <Link to="/admin/forgot-password" data-slot="button" className={buttonVariants({ className: 'w-full' })}>
-            Get a new link
-          </Link>
+          <Field>
+            <Link to="/admin/forgot-password" data-slot="button" className={buttonVariants()}>
+              Get a new link
+            </Link>
+          </Field>
         </CardContent>
       </Card>
     )
@@ -73,6 +84,7 @@ export function ResetForm() {
               label="New password"
               type="password"
               autoComplete="new-password"
+              disabled={token === null}
               description={`At least ${MIN_PASSWORD} characters.`}
             />
             <TextField
@@ -81,6 +93,7 @@ export function ResetForm() {
               label="Confirm new password"
               type="password"
               autoComplete="new-password"
+              disabled={token === null}
             />
             <FormError form={form} />
             <Field>

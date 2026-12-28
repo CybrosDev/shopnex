@@ -1,13 +1,27 @@
 // The emailed link that sets a new password. Better Auth keeps the token and changes the password (/reset-password);
 // this makes the token and decides which email sends it. Whoever holds the link can take over the account.
 import { randomBytes } from 'node:crypto'
-import { auth, isSuperAdmin } from '@shopnex/auth'
+import { auth, isSuperAdmin, takeRate } from '@shopnex/auth'
 import { db } from '@shopnex/db'
-import { emailService, sendPlatformEmail } from '@shopnex/email'
+import { EmailError, emailService, sendPlatformEmail } from '@shopnex/email'
 import { createLogger } from '@shopnex/log'
 
 const log = createLogger('password-reset')
-const LINK_LASTS_MS = 60 * 60_000
+const HOUR_MS = 60 * 60_000
+
+/** Counts a request for a link: false over 10 an hour for one visitor, or 3 for one address (known or not) */
+export async function takeRequest(email: string, ip: string | null) {
+  // The visitor first: once over their own limit they must not use up other people's
+  if (ip && (await takeRate(`password-reset:ip:${ip}`, 10, HOUR_MS))) return false
+  return !(await takeRate(`password-reset:email:${email}`, 3, HOUR_MS))
+}
+
+/** What to log about a failure. A database error's message lists the query's values, and one of them is the token. */
+export function reasonOf(error: unknown) {
+  if (error instanceof EmailError) return error.message
+  if (!(error instanceof Error)) return 'unknown'
+  return `${error.name} ${(error.cause as { code?: string } | undefined)?.code ?? ''}`.trim()
+}
 
 type Member = { organizationId: string; userId: string; role: string }
 const members = async (field: keyof Member, value: string) =>
@@ -57,7 +71,7 @@ export async function sendResetLink(address: string) {
   await internalAdapter.createVerificationValue({
     identifier: `reset-password:${token}`,
     value: id,
-    expiresAt: new Date(Date.now() + LINK_LASTS_MS),
+    expiresAt: new Date(Date.now() + HOUR_MS),
   })
 
   const message = {
@@ -76,7 +90,7 @@ The link works once, for one hour. If this wasn't you, ignore this email: your p
     try {
       if ((await emailService.send(shopId, message, db)).sent) return
     } catch (error) {
-      log.warn({ err: error, shopId }, "the shop's email failed, using the platform's")
+      log.warn({ reason: reasonOf(error), shopId }, "the shop's email failed, using the platform's")
     }
   }
   await sendPlatformEmail(message)
