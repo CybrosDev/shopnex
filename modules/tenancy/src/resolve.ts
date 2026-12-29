@@ -11,6 +11,7 @@ import {
   getShopBySlug,
 } from './shops'
 import { subdomainSlug } from './subdomains'
+import { getShopByOldAddress } from './getstore/shop-address' // GetStore hook
 import { type ShopRole } from './tenancy.schema'
 import { type Shop } from '@shopnex/core/schema'
 
@@ -50,7 +51,8 @@ export async function resolveStorefrontShop(headers: Headers): Promise<Storefron
   }
   const host = hostOf(headers)
   const slug = ROOT_DOMAIN ? subdomainSlug(host, ROOT_DOMAIN) : null
-  const shop = slug ? await getShopBySlug(slug) : await getShopByDomain(host)
+  // GetStore hook: an address the shop had before still opens it
+  const shop = slug ? ((await getShopBySlug(slug)) ?? (await getShopByOldAddress(slug))) : await getShopByDomain(host)
   return shop
     ? { ok: true, shop, channelId: (await channelService.getDefault(shop.id, db)).id }
     : { ok: false, reason: 'shop_not_found' }
