@@ -20,6 +20,8 @@ import {
 import { analyticsScript } from '@/lib/analytics'
 import { getAnalyticsConfig } from '@/lib/session.functions'
 import { CreateShopForm } from '@/screens/signup/create-shop-form'
+import { StoreSettingUp, useStoreReady } from '@/screens/shop-address/store-ready' // GetStore hook
+import { welcomeFirst } from '@/screens/shop-address/onboarding' // GetStore hook
 import brandCss from '@/brand/brand.css?url' // GetStore hook
 
 export const Route = createFileRoute('/admin')({
@@ -64,6 +66,9 @@ export const Route = createFileRoute('/admin')({
       const next = `${location.pathname}${location.searchStr}`
       throw redirect({ to: '/admin/login', search: { next } })
     }
+    // GetStore hook: the owner of a new shop names it and chooses its address before anything else
+    const welcome = await welcomeFirst(context.queryClient, access.tenant, location)
+    if (welcome) throw redirect({ href: welcome })
     // Only owners and admins see installed apps in the sidebar
     const canManageApps = isShopManager(access.tenant)
     // 'static': use what is cached (the sidebar and invalidations keep it fresh), like ensureQueryData did
@@ -97,6 +102,7 @@ export const Route = createFileRoute('/admin')({
 function AdminLayout() {
   const { access } = Route.useRouteContext()
   useLoadOtherListCounts(isShopManager(access.tenant))
+  const storeReady = useStoreReady(access.tenant?.shop.storefrontUrl) // GetStore hook
   // Decide from the page that is actually rendered (the router's matches, which is what <Outlet /> shows), never from
   // a location: `location` changes the moment a navigation starts and `resolvedLocation` is updated separately from the
   // matches, so either can disagree with the page on screen and wrap it in the wrong chrome (the welcome step inside
@@ -148,7 +154,8 @@ function AdminLayout() {
               id={SAVE_BAR_SLOT}
               className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center empty:hidden"
             />
-            {tenant.shop.storefrontUrl && (
+            {/* GetStore hook: not before the address works, a browser remembers a "not found" */}
+            {storeReady && tenant.shop.storefrontUrl && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -161,6 +168,7 @@ function AdminLayout() {
             )}
           </header>
           <div className="flex-1 p-4 md:p-6">
+            <StoreSettingUp ready={storeReady} url={tenant.shop.storefrontUrl} /> {/* GetStore hook */}
             <Outlet />
           </div>
         </SidebarInset>

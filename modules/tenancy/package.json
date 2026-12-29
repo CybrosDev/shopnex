@@ -8,7 +8,9 @@
     "./schema": "./src/tenancy.schema.ts",
     "./contract": "./src/tenancy.contract.ts",
     "./router": "./src/tenancy.router.ts",
-    "./module": "./src/tenancy.module.ts"
+    "./module": "./src/tenancy.module.ts",
+    "./shop-address": "./src/getstore/shop-address.ts",
+    "./shop-address/contract": "./src/getstore/shop-address.contract.ts"
   },
   "scripts": {
     "test": "tsx --test \"tests/**/*.test.ts\"",

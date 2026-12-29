@@ -11,6 +11,8 @@ import { clearAdminContext } from '@/lib/admin-context'
 import { currencyOptions } from '@/lib/currency'
 import { orpc } from '@/lib/orpc'
 import { samplePaymentMethod, sampleShippingRate } from '../settings/samples'
+import { SignOutButton } from '@/components/auth/sign-out-button' // GetStore hook
+import { givenName, useWelcomeAddress } from '../shop-address/welcome-address' // GetStore hook
 
 const input = shopInput.pick({ name: true, currency: true }).required().extend({ samples: z.boolean() })
 
@@ -41,13 +43,15 @@ export function WelcomeWizard() {
 function ShopStep({ name, currency }: { name: string; currency: string }) {
   const navigate = useNavigate()
   const router = useRouter()
-  const form = useZodForm(input, { defaultValues: { name, currency, samples: false } })
+  const form = useZodForm(input, { defaultValues: { name: givenName(name), currency, samples: false } }) // GetStore hook: givenName
+  const address = useWelcomeAddress(form.watch('name')) // GetStore hook
   const update = useMutation(orpc.admin.shop.update.mutationOptions())
   const addPaymentMethod = useMutation(orpc.admin.paymentMethods.create.mutationOptions())
   const addShippingRate = useMutation(orpc.admin.shippingRates.create.mutationOptions())
   const addProducts = useMutation(orpc.admin.products.addSamples.mutationOptions())
   const onSubmit = form.handleSubmit(async ({ samples, ...values }) => {
     try {
+      await address.save(values) // GetStore hook: first, so a taken address stops here
       await update.mutateAsync(values)
       if (samples) {
         await addPaymentMethod.mutateAsync(samplePaymentMethod)
@@ -56,7 +60,7 @@ function ShopStep({ name, currency }: { name: string; currency: string }) {
       }
       // The sidebar and header show the shop name (server-rendered)
       clearAdminContext(router)
-      await navigate({ to: '/admin', replace: true })
+      await navigate({ href: address.next, replace: true }) // GetStore hook: the page they came for
       await router.invalidate()
     } catch (error) {
       setServerError(form, error)
@@ -65,7 +69,15 @@ function ShopStep({ name, currency }: { name: string; currency: string }) {
   return (
     <form onSubmit={onSubmit} noValidate>
       <FieldGroup>
-        <TextField control={form.control} name="name" label="Shop name" autoComplete="off" autoFocus />
+        <TextField
+          control={form.control}
+          name="name"
+          label="Shop name"
+          placeholder="My Shop"
+          autoComplete="off"
+          autoFocus
+        />
+        {address.field /* GetStore hook */}
         <SelectField
           control={form.control}
           name="currency"
@@ -81,6 +93,7 @@ function ShopStep({ name, currency }: { name: string; currency: string }) {
         />
         <FormError form={form} />
         <Field orientation="horizontal" className="justify-end">
+          <SignOutButton /> {/* GetStore hook: the owner cannot leave this page before it is done */}
           <Button type="submit" disabled={form.formState.isSubmitting}>
             {form.formState.isSubmitting ? 'Saving…' : 'Continue'}
           </Button>

@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatDate } from '@/lib/format'
 import { orpc, type Outputs } from '@/lib/orpc'
+import { ChangeAddress } from '../shop-address/address-dialog' // GetStore hook
 
 type PlatformShop = Outputs['admin']['platform']['shops']['items'][number]
 type PlatformUser = Outputs['admin']['platform']['users']['items'][number]
@@ -28,6 +29,7 @@ const shopColumns = [
     cell: (c) => formatDate(c.getValue()),
     meta: { className: 'text-right tabular-nums' },
   }),
+  shopCol.display({ id: 'address', header: '', cell: ({ row }) => <ChangeAddress shop={row.original} /> }), // GetStore hook
 ]
 
 const userCol = columnHelper<PlatformUser>()

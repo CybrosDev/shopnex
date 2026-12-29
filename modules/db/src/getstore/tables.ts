@@ -19,6 +19,16 @@ const STATEMENTS = [
     failed_verification_count integer not null default 0,
     locked_until timestamp
   )`,
+  // Addresses a shop had before: modules/tenancy/src/getstore/shop-address.ts
+  sql`create table if not exists getstore_old_shop_address (
+    slug text primary key,
+    shop_id text not null references shops(id) on delete cascade,
+    created_at timestamp not null default now()
+  )`,
+  // The owner may choose the address once. Shops that exist when this is added get false (only a super admin changes theirs);
+  // the new default then gives every later shop true.
+  sql`alter table shops add column if not exists getstore_may_choose_address boolean not null default false`,
+  sql`alter table shops alter column getstore_may_choose_address set default true`,
 ]
 
 let added: Promise<void> | undefined
