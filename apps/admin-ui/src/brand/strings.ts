@@ -37,6 +37,18 @@ export const strings: { file: string; from: string; to: string }[] = [
     from: 'happen outside ShopNex.',
     to: 'happen outside GetStore.',
   },
+  // Can be the platform's bucket, see modules/files/src/getstore/default-storage.ts
+  { file: 'screens/settings/storage-card.tsx', from: 'This server’s disk', to: 'Default storage' },
+  {
+    file: 'screens/settings/storage-card.tsx',
+    from: 'New uploads go to this server’s disk',
+    to: 'New uploads go to the default storage',
+  },
+  {
+    file: 'screens/settings/storage-card.tsx',
+    from: 'Simple, and fine for one server. Back up the files folder along with the database.',
+    to: 'Nothing to set up. GetStore keeps your files for you.',
+  },
   { file: 'screens/settings/webhooks-card.tsx', from: 'ShopNex POSTs a signed', to: 'GetStore POSTs a signed' },
   {
     file: 'screens/products/import-products.tsx',

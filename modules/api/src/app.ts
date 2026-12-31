@@ -9,7 +9,7 @@ import { OpenAPIReferencePlugin } from '@orpc/openapi/plugins'
 import { ZodToJsonSchemaConverter } from '@orpc/zod/zod4'
 import { auth } from '@shopnex/auth'
 import { createLogger } from '@shopnex/log'
-import { readLocalFile, readResizedFile, snapWidth, typeOfKey } from '@shopnex/files'
+import { readDefaultStorage, readLocalFile, readResizedFile, snapWidth, typeOfKey } from '@shopnex/files'
 import { PUBLISHABLE_KEY_HEADER } from '@shopnex/storefront-sdk'
 import { router } from './router'
 import { createContext } from './orpc'
@@ -118,7 +118,8 @@ app.use((c, next) => (c.req.path === `${BASE}/v1/health` ? next() : requestLogge
 app.get('/files/:shopId/:name', async (c) => {
   const key = `${c.req.param('shopId')}/${c.req.param('name')}`
   const type = typeOfKey(key)
-  const file = type && (await readLocalFile(key))
+  // GetStore hook: readDefaultStorage finds the files that are in the platform's bucket
+  const file = type && ((await readLocalFile(key)) ?? (await readDefaultStorage(key, c.req.query('width'))))
   if (!file) return c.json({ error: 'Not found' }, 404)
   // `?width=600`: a WebP copy no wider than that, made on the first request. Any problem serves the original.
   const width = snapWidth(c.req.query('width'))

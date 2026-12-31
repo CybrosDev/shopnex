@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { withDefaultStorage } from './getstore/default-storage' // GetStore hook
 
 export interface StorageProvider {
   /** Stored on file rows: 'local', or the storage_backends id */
@@ -30,7 +31,8 @@ export function localPath(key: string) {
   return path.join(localRoot(), key)
 }
 
-export const localDisk: StorageProvider = {
+// GetStore hook: withDefaultStorage puts the platform's bucket in the disk's place when one is set
+export const localDisk: StorageProvider = withDefaultStorage({
   name: 'local',
   async put(key, body) {
     const file = localPath(key)
@@ -42,7 +44,7 @@ export const localDisk: StorageProvider = {
   },
   // Served by the API (GET /api/files/{key})
   url: (key) => `${publicOrigin()}/api/files/${key}`,
-}
+})
 
 /** For the API's file route: null when there's no such local file */
 export async function readLocalFile(key: string) {
