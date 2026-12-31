@@ -229,9 +229,9 @@ test('a service that takes the request and never answers: given up in time, for 
   }
 })
 
-for (const [name, headers, width] of [
-  ['a resized copy', { 'content-length': '1000' }, '400'],
-  ['a file of unknown size', {}, undefined],
+for (const [name, headers, width, downloads] of [
+  ['a resized copy', { 'content-length': '1000' }, '400', 1],
+  ['a file of unknown size', {}, undefined, 2],
 ] as const) {
   test(`a download that stops halfway, for ${name}: given up in time, and the next visitor gets the file`, async () => {
     const { key } = await upload()
@@ -240,7 +240,7 @@ for (const [name, headers, width] of [
     mock.timers.enable({ apis: ['setTimeout'] })
     try {
       const result = Promise.all([1, 2].map(() => assert.rejects(readDefaultStorage(key, width), /in time/)))
-      while (!fetched.mock.callCount()) await setImmediate()
+      while (fetched.mock.callCount() < downloads) await setImmediate()
       await Promise.all(fetched.mock.calls.map((call) => call.result))
       await setImmediate()
       mock.timers.tick(30_000)
