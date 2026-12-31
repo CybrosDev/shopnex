@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
+import { TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -66,10 +67,13 @@ export function AddressField({
       <div id={`${id}-status`} aria-live="polite" className="flex flex-wrap items-center gap-x-2 text-sm">
         {result?.available && <span className="text-muted-foreground">This address is available.</span>}
         {result?.missingInDns && (
-          <span className="text-destructive">
-            It is not in DNS yet. Add it in Cloudflare (Proxied) before you save: emails and checkout link to it right
-            away.
-          </span>
+          <div className="mt-1 flex w-full gap-2 rounded-lg border border-amber-500/40 bg-amber-50 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
+            <span>
+              It is not in DNS yet. Add it in Cloudflare (Proxied) before you save: emails and checkout link to it right
+              away.
+            </span>
+          </div>
         )}
         {result?.available === false && <FieldError>{result.message}</FieldError>}
         {result && result.suggestions.length > 0 && (
