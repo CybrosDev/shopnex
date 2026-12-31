@@ -5,5 +5,6 @@ export type { S3Input, TestStep } from './backends'
 export { FilesError, type FilesErrorCode } from './files.errors'
 export { readResizedFile, snapWidth } from './resize'
 export { readLocalFile, type StorageProvider } from './storage'
+export { readDefaultStorage } from './getstore/default-storage' // GetStore hook
 export { IMAGE_TYPES, typeOfKey } from './sniff'
 export { S3_PRESETS, type S3Config, type S3Preset } from './files.schema'

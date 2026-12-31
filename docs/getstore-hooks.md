@@ -14,6 +14,9 @@ and still do what it says, also in files that merged without a conflict. The rul
 - `modules/db/src/migrate-db.ts`: Adds our own tables to the new database, so `shopnex migrate-db` can copy them (an import and one call)
 - `apps/admin-ui/package.json`, `pnpm-lock.yaml`: Adds `uqr`, which draws the two-factor QR code
 - `modules/email/src/index.ts`: Exports our platform email, `src/getstore/platform-email.ts`
+- `modules/files/src/storage.ts`: Puts the platform's bucket in the disk's place for shops without their own, from `src/getstore/default-storage.ts` (an import and a call around `localDisk`)
+- `modules/files/src/index.ts`: Exports reading from that bucket
+- `modules/api/src/app.ts`: Serves files that are in that bucket (an import and one call in the files route)
 - `apps/admin-ui/src/screens/setup/welcome-wizard.tsx`: Lets the owner choose the store address (an import, a hook call, the save and the field); starts with an empty shop name; adds a sign out button; goes on to the page the owner came for
 - `apps/admin-ui/src/screens/platform/platform-dashboard.tsx`: Lets a super admin change a shop's address and shows which wait for DNS (an import and a column)
 - `modules/tenancy/src/resolve.ts`: Opens the shop at an address it had before (an import and one lookup)

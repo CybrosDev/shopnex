@@ -12,6 +12,10 @@
 #     It also turns on the One Tap prompt, which needs APP_URL under Authorized JavaScript origins.
 #   PLATFORM_SMTP_HOST, PLATFORM_SMTP_PORT (default 587), PLATFORM_SMTP_USERNAME, PLATFORM_SMTP_PASSWORD, PLATFORM_EMAIL_FROM:
 #     the platform's own email. It sends the admin's password reset links; without it they are not sent.
+#   PLATFORM_S3_ENDPOINT, PLATFORM_S3_REGION, PLATFORM_S3_BUCKET, PLATFORM_S3_ACCESS_KEY_ID, PLATFORM_S3_SECRET_ACCESS_KEY
+#     (optional, all or none): the S3-compatible bucket for files of shops without their own, such as Garage or R2. It stays
+#     private; the endpoint must be a public https address. Without them files go to the disk. Before changing or removing
+#     them, copy the files over with the same keys, or their images stop opening.
 #   GETSTORE_VERSION (optional): sha-<commit> pins every image to that build, to roll back. Default: main
 #   DATABASE_ADMIN_URL (optional): a superuser URL for db-init, e.g. postgres://postgres:pw@host.docker.internal:5432/postgres.
 #     Without it db-init uses DATABASE_URL's user, which then needs CREATEDB.
@@ -69,6 +73,11 @@ services:
       PLATFORM_SMTP_USERNAME: ${PLATFORM_SMTP_USERNAME:-}
       PLATFORM_SMTP_PASSWORD: ${PLATFORM_SMTP_PASSWORD:-}
       PLATFORM_EMAIL_FROM: ${PLATFORM_EMAIL_FROM:-}
+      PLATFORM_S3_ENDPOINT: ${PLATFORM_S3_ENDPOINT:-}
+      PLATFORM_S3_REGION: ${PLATFORM_S3_REGION:-}
+      PLATFORM_S3_BUCKET: ${PLATFORM_S3_BUCKET:-}
+      PLATFORM_S3_ACCESS_KEY_ID: ${PLATFORM_S3_ACCESS_KEY_ID:-}
+      PLATFORM_S3_SECRET_ACCESS_KEY: ${PLATFORM_S3_SECRET_ACCESS_KEY:-}
       TENANCY_MODE: ${TENANCY_MODE:-single}
       OPEN_SIGNUP: ${OPEN_SIGNUP:-false}
       ROOT_DOMAIN: ${ROOT_DOMAIN:-}
