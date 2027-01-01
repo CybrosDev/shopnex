@@ -23,7 +23,7 @@ and still do what it says, also in files that merged without a conflict. The rul
 - `modules/tenancy/package.json`: Exports our store address code, `src/getstore/shop-address.ts` and its contract
 - `apps/admin-ui/vite.config.ts`: Adds our plugin, which swaps the logo and product name (an import and a plugin entry)
 - `templates/storefront/astro.config.mjs`: Adds our integration: right-to-left pages and Urdu account text (an import and an `integrations` entry)
-- `modules/api/src/router.ts`: Mounts our adjust-stock route, used by the Inventory app (an import and a router entry)
+- `modules/api/src/router.ts`: Mounts our adjust-stock route, used by the Inventory app and the mobile app (an import and a router entry)
 - `e2e/tests/tenant-isolation.test.ts`: Lists our adjust-stock route, which our own test covers (an entry in `PENDING`)
 - `.github/workflows/upgrade.yaml`: Runs our upgrade test script, which starts from the upstream release our `main` is on (the `run` line)
 - `packages/app/src/admin-api.gen.ts`: Generated: lists our own API routes. On a merge conflict, regenerate it (`pnpm --filter @shopnex/app generate`)

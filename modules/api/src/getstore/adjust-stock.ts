@@ -1,11 +1,10 @@
-// Adds or removes stock of one variant for the Inventory app. Safe to retry: the app sends an `adjustmentId`, and the
-// answer to the last 500 ids is kept in the app's own storage (app data), so a repeat changes nothing and answers the same.
+// Repeating an `adjustmentId` is safe only for an app, whose ids are kept in its app data; for staff it is applied again.
 import { ORPCError } from '@orpc/server'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { appData, appInstallations } from '@shopnex/apps/schema'
 import { productVariants } from '@shopnex/catalog/schema'
-import { db } from '@shopnex/db'
+import { db, type Conn } from '@shopnex/db'
 import { emit } from '@shopnex/webhooks'
 import { scoped } from '../orpc'
 
@@ -23,10 +22,29 @@ const result = z.object({ inventoryQuantity: z.number().int(), applied: z.boolea
 const conflict = (code: 'NOT_TRACKED' | 'INSUFFICIENT_STOCK', message: string, data?: { available: number }) =>
   new ORPCError('CONFLICT', { message, data: { code, ...data } })
 
+const historyOf = (installationId: string) => and(eq(appData.installationId, installationId), eq(appData.key, KEY))
+
+async function installationOf(tokenId: string, tx: Conn) {
+  const [installation] = await tx
+    .select({ id: appInstallations.id })
+    .from(appInstallations)
+    .where(and(eq(appInstallations.apiTokenId, tokenId), isNull(appInstallations.uninstalledAt)))
+  if (!installation) throw new ORPCError('FORBIDDEN', { message: 'App is not installed' })
+  return installation.id
+}
+
+// Locks the app's list of ids: adjustments of one app run one after another, so a repeat sees the first
+async function lockHistory(installationId: string, tx: Conn) {
+  await tx.insert(appData).values({ installationId, key: KEY, value: [] }).onConflictDoNothing()
+  const [row] = await tx.select({ value: appData.value }).from(appData).where(historyOf(installationId)).for('update')
+  return (row?.value ?? []) as Done[]
+}
+
 const adjust = scoped('write_products')
   .use(({ context, next }) => {
-    if (!context.token?.appId) throw new ORPCError('FORBIDDEN', { message: "Only an app's own token can adjust stock" })
-    return next({ context: { token: context.token } })
+    if (context.token && !context.token.appId)
+      throw new ORPCError('FORBIDDEN', { message: "Only staff or an app's own token can adjust stock" })
+    return next()
   })
   .route({ method: 'POST', path: '/admin/variants/{variantId}/adjust-stock' })
   .input(
@@ -46,20 +64,8 @@ const adjust = scoped('write_products')
   .handler(({ input, context }) =>
     db.transaction(async (tx) => {
       const shopId = context.shop.id
-      const [installation] = await tx
-        .select({ id: appInstallations.id })
-        .from(appInstallations)
-        .where(and(eq(appInstallations.apiTokenId, context.token.id), isNull(appInstallations.uninstalledAt)))
-      if (!installation) throw new ORPCError('FORBIDDEN', { message: 'App is not installed' })
-
-      // Locks the app's list of ids: adjustments of one app run one after another, so a repeat sees the first
-      await tx.insert(appData).values({ installationId: installation.id, key: KEY, value: [] }).onConflictDoNothing()
-      const [row] = await tx
-        .select({ value: appData.value })
-        .from(appData)
-        .where(and(eq(appData.installationId, installation.id), eq(appData.key, KEY)))
-        .for('update')
-      const done = (row?.value ?? []) as Done[]
+      const installationId = context.token && (await installationOf(context.token.id, tx))
+      const done = installationId ? await lockHistory(installationId, tx) : []
 
       const before = done.find((d) => d.id === input.adjustmentId)
       if (before) return { inventoryQuantity: before.q, applied: false, updatedAt: before.at }
@@ -93,13 +99,14 @@ const adjust = scoped('write_products')
 
       const at = new Date().toISOString()
       const quantity = changed.inventoryQuantity ?? input.delta // never null after the update; an untracked variant started at 0
-      await tx
-        .update(appData)
-        .set({
-          value: [...done, { id: input.adjustmentId, q: quantity, at }].slice(-REMEMBERED),
-          updatedAt: new Date(),
-        })
-        .where(and(eq(appData.installationId, installation.id), eq(appData.key, KEY)))
+      if (installationId)
+        await tx
+          .update(appData)
+          .set({
+            value: [...done, { id: input.adjustmentId, q: quantity, at }].slice(-REMEMBERED),
+            updatedAt: new Date(),
+          })
+          .where(historyOf(installationId))
       await emit(tx, shopId, 'inventory.updated', () => ({
         variantId: changed.id,
         productId: changed.productId,
@@ -107,7 +114,8 @@ const adjust = scoped('write_products')
         inventoryQuantity: quantity,
         change: input.delta,
         reason: 'edit',
-        adjustmentId: input.adjustmentId,
+        // Tells the Inventory app that the change is its own; without it, the app records the change as an edit
+        ...(installationId && { adjustmentId: input.adjustmentId }),
         updatedAt: at,
       }))
       return { inventoryQuantity: quantity, applied: true, updatedAt: at }

@@ -841,7 +841,7 @@ const PENDING: Record<string, string[]> = {
     'PUT /admin/products/{id}/variants',
   ],
   // GetStore hook
-  "admin, an app's own token only (another shop's variant answers 404, tested in modules/api/tests/getstore-adjust-stock.test.ts)":
+  "admin, staff or an app's own token (another shop's variant answers 404, tested in modules/api/tests/getstore-adjust-stock.test.ts)":
     ['POST /admin/variants/{variantId}/adjust-stock'],
   'admin, payments app token only': [
     'GET /admin/payment-sessions/{id}',
