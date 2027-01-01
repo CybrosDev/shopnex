@@ -1,4 +1,4 @@
-// The adjust-stock route the Inventory app uses: +/- N on a variant, once per adjustmentId, never below zero.
+// The adjust-stock route of the Inventory app and staff: +/- N, never below zero, and for an app once per adjustmentId.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
@@ -177,13 +177,51 @@ describe('adjust-stock', () => {
     )
   })
 
-  test('refuses staff sessions, plain API tokens and another shop’s variant', async () => {
+  describe('signed-in staff', () => {
+    before(() => {
+      bearer = ''
+      session = true
+    })
+    after(() => {
+      bearer = 'app'
+      session = false
+    })
+
+    test('adjust stock again and again, and never below zero', async () => {
+      const v = await variant(5)
+      assert.equal((await adjust(v, 5)).inventoryQuantity, 10)
+      assert.equal((await adjust(v, -3)).inventoryQuantity, 7)
+      await assert.rejects(adjust(v, -8), (e: any) => e.data.code === 'INSUFFICIENT_STOCK')
+      assert.equal(await stockOf(v), 7)
+    })
+
+    test('emits inventory.updated as an edit, without an adjustmentId', async () => {
+      const v = await variant(20)
+      await adjust(v, 10)
+      const { data } = await lastDelivery('inventory.updated')
+      assert.deepEqual([data.variantId, data.inventoryQuantity, data.change, data.reason], [v, 30, 10, 'edit'])
+      assert.equal('adjustmentId' in data, false)
+    })
+
+    test('a repeated id is applied again', async () => {
+      const v = await variant(5)
+      const adjustmentId = randomUUID()
+      await adjust(v, 1, { adjustmentId })
+      assert.equal((await adjust(v, 1, { adjustmentId })).inventoryQuantity, 7)
+    })
+
+    test('cannot adjust another shop’s variant', async () => {
+      const other = await variant(5, OTHER)
+      await assert.rejects(adjust(other, 1), (e: any) => e.code === 'NOT_FOUND' && e.message === 'Variant not found')
+      assert.equal(await stockOf(other), 5)
+    })
+  })
+
+  test('refuses visitors, plain API tokens and another shop’s variant', async () => {
     const v = await variant(5)
     const other = await variant(5, OTHER)
     bearer = ''
-    session = true
-    await assert.rejects(adjust(v, 1), (e: any) => e.code === 'FORBIDDEN')
-    session = false
+    await assert.rejects(adjust(v, 1), (e: any) => e.code === 'UNAUTHORIZED')
     bearer = 'plain'
     await assert.rejects(adjust(v, 1), (e: any) => e.code === 'FORBIDDEN')
     bearer = 'app'

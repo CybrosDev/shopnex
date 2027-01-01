@@ -80,7 +80,8 @@ Urdu is ours; upstream has no right-to-left language. Both parts only touch page
 ## Inventory app
 
 Our stock ledger app is a service of its own in `CybrosDev/getstore-inventory`. All it needs from this repo is the
-adjust-stock route, `modules/api/src/getstore/adjust-stock.ts`: keep it working when merging upstream.
+adjust-stock route, `modules/api/src/getstore/adjust-stock.ts`, which our mobile app (`CybrosDev/get-store-app`) also uses:
+keep it working when merging upstream.
 
 ## Design
 
